@@ -1,0 +1,6 @@
+node_modules
+.next
+local-data/
+.env*
+!.env.example
+.vercel

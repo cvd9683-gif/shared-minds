@@ -1,0 +1,252 @@
+# Temp Check seed takes. Format: topic|crowd agree %|text
+# Lines starting with W1..W6 are the warm-up takes, in order.
+W1|work|86|Most meetings could have been an email.
+W2|social|61|Texting is better than calling, even with your closest friends.
+W3|travel|47|Reclining your seat on a plane is fine.
+W4|food|34|A hot dog is a sandwich.
+W5|nyc|29|The subway is the best place in New York to think.
+W6|food|7|Cereal tastes better with water than milk.
+work|78|A meeting without an agenda is just a group hang with worse snacks.
+work|71|Cameras-on should be optional in every video call.
+work|64|"Quick sync" is never quick and rarely syncs anything.
+work|58|Open offices were designed by people who have their own office.
+work|44|A four-day work week would make most people lazier, not happier.
+work|69|Slack made work faster and also never-ending.
+work|52|Reply-all should require a confirmation screen and a short essay.
+work|38|Working from home is lonelier than anyone wants to admit.
+work|73|Unlimited PTO is a trick to make you take less PTO.
+work|47|Your job title matters more than your salary for how people treat you.
+work|29|Networking events are fun if you treat them like a party.
+work|66|Most productivity apps are procrastination with a nicer interface.
+work|55|You learn more from a bad boss than a good one.
+work|33|Being the first one in the office is overrated and so is the last.
+work|41|Group projects are the most realistic part of school.
+work|62|Every company eventually becomes a spreadsheet with a logo.
+work|24|I actually like Monday mornings.
+work|49|Emails that start with "per my last email" are a declaration of war.
+work|58|Most LinkedIn posts are fan fiction about the author's own life.
+social|57|Voice notes longer than a minute should be illegal.
+social|48|Leaving someone on read is a valid answer.
+social|39|Group chats with more than eight people are just broadcast channels.
+social|63|Calling without texting first is a little aggressive now.
+social|35|Read receipts should be on for everyone, always.
+social|54|You don't owe anyone an immediate reply.
+social|27|Phone calls are more intimate than seeing someone in person.
+social|44|"Haha" is colder than no reply at all.
+social|31|Typing in all lowercase is more sincere.
+social|52|Ending a text with a period sounds passive-aggressive.
+social|22|Facetime is better than meeting up for coffee.
+social|46|Most friendships fade because nobody wants to make the plan.
+social|59|Canceling plans is one of life's purest joys.
+social|26|Birthday posts on social media are meaningless.
+social|17|Emojis in work emails are completely professional.
+travel|58|The middle seat gets both armrests. No debate.
+travel|42|Airports are secretly one of the best places to people-watch.
+travel|36|Getting to the airport three hours early is a lifestyle, not anxiety.
+travel|51|Window seat people are a different personality type.
+travel|28|Road trips are better than flying, even when they take twice as long.
+travel|63|Clapping when the plane lands is sweet, actually.
+travel|19|Clapping when the plane lands should get you banned from flying.
+travel|45|Vacations are more stressful than work.
+travel|33|Packing the night before is the only honest way to pack.
+travel|24|Hotel breakfasts are the best meal of any trip.
+travel|39|Taking your shoes off on a plane is fine if your socks are clean.
+travel|12|Long layovers are a gift.
+food|77|Pineapple on pizza is good and people only pretend to hate it.
+food|41|Breakfast is the most overrated meal of the day.
+food|52|Brunch is just a late breakfast with a markup and a cocktail.
+food|35|Cilantro tastes like soap and I refuse to be gaslit about it.
+food|66|Leftover pizza is better cold.
+food|29|Ketchup belongs in the fridge, and anyone who disagrees is dangerous.
+food|58|A sandwich cut diagonally tastes better. Science can't explain it.
+food|23|Ranch dressing is the most versatile sauce ever invented.
+food|45|Avocado toast deserves its reputation.
+food|37|Sushi is overrated.
+food|48|Well-done steak is a valid choice and the shaming needs to stop.
+food|62|Tipping culture has gotten out of control.
+food|19|Mayonnaise is a perfectly fine dessert ingredient.
+food|33|Soup is not a meal unless there's bread.
+food|54|Gas station sushi is a gamble worth taking exactly once.
+food|9|Ice cream is better melted.
+food|14|Fries are better soggy.
+food|43|Popcorn is the best dinner when you live alone.
+food|26|Coffee tastes bad and everyone is pretending.
+food|57|Iced coffee in December is completely normal.
+food|31|Oatmeal raisin cookies are better than chocolate chip.
+food|11|Raw onion is a snack.
+food|38|Chocolate and orange should never touch.
+food|47|A taco is a sandwich.
+food|22|Pop-Tarts are ravioli.
+food|67|Hot sauce makes everything better.
+food|21|Eggs are a dessert if you put enough sugar on them.
+nyc|74|New Yorkers are actually the nicest people in America, just in a hurry.
+nyc|61|The best pizza in New York is the closest one.
+nyc|44|Bodega cats should be protected by law.
+nyc|52|Times Square is worth visiting exactly once.
+nyc|37|Brooklyn is overrated and Queens has the best food in the city.
+nyc|29|The F train is a personality test.
+nyc|48|Walking 40 blocks is faster than waiting for the train.
+nyc|58|Rent in New York is a scam everyone agreed to.
+nyc|33|Central Park in winter is better than in summer.
+nyc|25|The subway smell is part of the charm.
+nyc|41|Nobody actually likes rooftop bars, they like being seen at rooftop bars.
+nyc|18|Staten Island is underrated.
+nyc|55|Bagels outside New York are just round bread.
+nyc|23|Showtime on the subway is the best free entertainment in the city.
+nyc|36|You're not a New Yorker until you've cried on public transportation.
+nyc|46|Jaywalking is a civic duty.
+nyc|13|Subway seats should face the windows like a scenic train.
+nyc|31|Living with roommates in your thirties is completely normal here.
+tech|72|AI chatbots are confidently wrong more often than people realize.
+tech|56|Everyone will have an AI assistant within five years and nobody will admit they need it.
+tech|41|Smart homes are just dumb homes with more passwords.
+tech|67|Phones made us more connected and lonelier at the same time.
+tech|38|AI art is still art.
+tech|62|Most apps would be better as a website.
+tech|49|Notifications should be off by default.
+tech|35|Dark mode is overrated.
+tech|58|Every "smart" device is collecting more data than it needs.
+tech|27|Social media should have a daily time limit built in, for everyone.
+tech|44|Android is better than iPhone and people only buy iPhones for blue bubbles.
+tech|31|Writing emails with AI is fine, and nobody can tell.
+tech|53|We should go back to buttons in cars.
+tech|22|Virtual reality will never be mainstream.
+tech|46|Tech companies should pay you for your data.
+tech|19|Self-driving cars are already safer than most drivers.
+tech|64|Password rules are designed by people who forget their passwords.
+tech|29|Keyboards with loud clicks are a form of communication.
+tech|37|Using AI to plan your life is more honest than pretending you have it together.
+tech|15|Chatbots will make better therapists than humans.
+tech|52|Online privacy is already gone, we're just pretending.
+tech|26|Having 40 browser tabs open is an organized system.
+tech|8|Internet Explorer was fine.
+media|63|Movies are too long now.
+media|47|The book is not always better than the movie.
+media|39|Reality TV is more honest than prestige drama.
+media|55|Most sequels shouldn't exist.
+media|28|Spoilers don't ruin anything.
+media|52|Subtitles on, always, even in English.
+media|34|Watching a show at double speed is fine.
+media|42|Podcasts are mostly two people agreeing for an hour.
+media|58|Every streaming service is just cable again.
+media|24|Rewatching the same comfort show forever is self-care, not laziness.
+media|31|Award shows are only good for the outfits.
+media|19|Musicals are better than regular movies.
+media|46|Listening to an audiobook counts as reading.
+media|37|Superhero movies all feel like the same movie.
+media|13|Commercials are sometimes the best part of TV.
+media|57|Nobody actually finishes the books they buy.
+media|21|Vinyl sounds worse and people buy it for the shelf.
+media|33|Shuffle is a betrayal of the album.
+media|16|The first season is never the best season.
+media|41|Laugh tracks made sitcoms better.
+relationships|58|The person who cares less in a relationship has all the power.
+relationships|46|Dating apps made dating worse for everyone.
+relationships|39|You can be friends with an ex.
+relationships|62|Splitting the bill on a first date is the fairest option.
+relationships|33|Moving in together after six months is reasonable.
+relationships|51|Love languages are mostly a marketing invention.
+relationships|27|Long-distance relationships are better than people think.
+relationships|44|Sleeping in separate beds can save a marriage.
+relationships|36|Wedding culture is out of control.
+relationships|23|Soulmates exist.
+relationships|48|You should always meet your partner's friends before calling it serious.
+relationships|31|Valentine's Day is better when you're single.
+relationships|17|Arguing in public is fine if it's important.
+relationships|54|Couples who post a lot online are usually struggling.
+relationships|12|You should know someone's credit score before the third date.
+school|67|Homework doesn't actually help most people learn.
+school|43|Grades measure obedience more than intelligence.
+school|36|Group work should be optional.
+school|58|You learn more in the hallway than in the classroom.
+school|28|Cramming the night before works better than studying for weeks.
+school|47|College is more about who you meet than what you learn.
+school|22|Online classes are better than in-person classes.
+school|39|Everyone should take a gap year.
+school|53|Handwriting notes is better than typing them.
+school|16|Exams should be open-AI, not just open-book.
+school|31|Teachers should be paid like tech workers.
+school|25|Final projects are better when they're a little chaotic.
+habits|61|Making your bed every morning is pointless.
+habits|47|Night showers are better than morning showers.
+habits|38|Waking up at 5 am is not a personality trait.
+habits|29|Naps are the best part of the day.
+habits|55|Socks with sandals are comfortable and that's all that matters.
+habits|43|Walking everywhere is the most underrated form of exercise.
+habits|34|Journaling is just talking to yourself with extra steps.
+habits|26|Screen time reports are a guilt machine.
+habits|18|You should wash your legs every day, no exceptions.
+habits|49|Doing laundry is weirdly relaxing.
+habits|37|Eating the same lunch every day is genius.
+habits|15|Sleeping with socks on is the only correct way to sleep.
+habits|24|Hitting snooze five times is a form of meditation.
+habits|21|Leaving dishes overnight is a valid choice.
+money|64|Budgets are depressing and nobody sticks to them.
+money|48|Renting forever is smarter than buying a house.
+money|36|Buy-now-pay-later is just a credit card in disguise.
+money|52|Subscriptions are the worst thing to happen to money.
+money|28|Spending money on experiences is overrated, buy the nice chair.
+money|41|Cash is coming back.
+money|19|Gift cards are the best gift.
+money|33|Paying more for convenience is always worth it.
+money|57|Most "self-care" is just shopping.
+money|23|Splitting bills by what each person ordered is petty.
+culture|59|Small talk is useful and people who hate it are missing out.
+culture|43|Nobody actually likes surprise parties.
+culture|37|Halloween is better than Christmas.
+culture|51|Astrology is fun even if it isn't real.
+culture|28|Fashion trends come back too fast now.
+culture|45|Tattoos are no longer rebellious.
+culture|32|Weddings should have a maximum of fifty guests.
+culture|62|Everything is too loud now, especially restaurants.
+culture|24|Cats are better than dogs.
+culture|38|Dogs are overrated as pets.
+culture|19|Dressing up for the airport should come back.
+culture|47|The best part of a party is the leaving.
+culture|15|New Year's resolutions work if you write them on a napkin.
+culture|33|Karaoke is the most honest form of art.
+health|56|Most wellness trends are expensive placebos.
+health|41|Going to the gym alone is better than with friends.
+health|33|Cold showers are a cult.
+health|27|Stretching is useless unless you're an athlete.
+health|49|Therapy should be free for everyone.
+health|22|Ten thousand steps is just a marketing number.
+health|38|Getting eight hours of sleep is a luxury, not a habit.
+sports|46|Sports are just soap operas for people who won't watch soap operas.
+sports|34|Baseball is more fun at the stadium than on TV.
+sports|21|Watching golf is relaxing.
+sports|28|The Olympics should add more weird sports.
+sports|12|Chess is the most intense sport in the world.
+sports|39|Fantasy football is spreadsheets for people who hate spreadsheets.
+weird|6|Wet socks feel fine.
+weird|4|Pigeons are the most beautiful bird.
+weird|9|Elevators should have music again.
+weird|5|The smell of rain on hot pavement should be a perfume.
+weird|3|Fluorescent lighting is flattering.
+weird|7|Mondays are cozy.
+weird|5|Brushing your teeth in the shower is efficient and normal.
+weird|8|Socks should be sold in threes.
+weird|4|Clouds are the most underrated form of entertainment.
+weird|6|Every city should have a public nap room.
+weird|3|Dentist appointments are relaxing.
+weird|5|Grocery store lighting at midnight is a spiritual experience.
+weird|2|Toothpaste and orange juice is a good combination.
+weird|7|Doorknobs are more interesting than door handles.
+weird|4|The best seat in a movie theater is the front row.
+weird|6|Spoons are better than forks for everything.
+weird|3|Airplane food is genuinely good.
+weird|5|Waiting rooms are peaceful.
+weird|2|Bananas should be eaten with a knife and fork.
+weird|8|Paper cuts build character.
+weird|4|Rainy days should be official holidays.
+weird|3|Traffic jams are a good time to catch up on thinking.
+weird|6|Quiet cars on trains should have quiet sections for whispering.
+weird|5|Folding fitted sheets is a meditative art.
+weird|1|Lukewarm water is the best temperature for drinking.
+weird|4|The DMV is a calming place.
+weird|7|Penguins are secretly mean.
+work|81|Half of my calendar is meetings about other meetings.
+work|67|Standups should be written, not spoken.
+work|72|Nobody reads the meeting notes, including the person who wrote them.
+work|76|Every meeting should have a hard stop at 25 minutes.
+work|63|An email can be ignored politely. A meeting cannot.

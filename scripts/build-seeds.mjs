@@ -1,0 +1,113 @@
+#!/usr/bin/env node
+// Offline seed bake: embeddings -> frozen UMAP 2D layout -> leave-one-out heat.
+//   npm run build-seeds              # uses OpenAI text-embedding-3-small (512d) if OPENAI_API_KEY is set
+//   npm run build-seeds -- --fallback  # force the deterministic local lexical vectors
+// Writes data/seeds.json. Run once; the map is frozen after that (new takes are kNN-placed live).
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { UMAP } from 'umap-js';
+import { fallbackEmbed, FALLBACK_SOURCE, fnv1a } from '../lib/fallback-embed.mjs';
+import { openaiEmbed, hasOpenAI, OPENAI_SOURCE, EMBED_MODEL, EMBED_DIMS } from '../lib/openai.mjs';
+import { leaveOneOutScores, percentileOf, encodeVec, DEFAULTS } from '../lib/placement.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const args = new Set(process.argv.slice(2));
+const useOpenAI = hasOpenAI() && !args.has('--fallback');
+const UMAP_SEED = 42;
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function parse() {
+  const src = fs.readFileSync(path.join(root, 'data/seed-takes.txt'), 'utf8');
+  const rows = [];
+  for (const line of src.split('\n')) {
+    const l = line.trim();
+    if (!l || l.startsWith('#')) continue;
+    const parts = l.split('|');
+    let warm = null;
+    if (/^W\d$/.test(parts[0])) warm = Number(parts.shift().slice(1));
+    const [topic, pct, ...rest] = parts;
+    rows.push({ topic, agreePct: Number(pct), text: rest.join('|').trim(), warmupOrder: warm });
+  }
+  return rows;
+}
+
+async function embedAll(texts) {
+  if (!useOpenAI) return texts.map(fallbackEmbed);
+  const out = [];
+  for (let i = 0; i < texts.length; i += 96) {
+    const batch = await openaiEmbed(texts.slice(i, i + 96));
+    out.push(...batch);
+    process.stdout.write(`  embedded ${out.length}/${texts.length}\r`);
+  }
+  process.stdout.write('\n');
+  return out;
+}
+
+const cosineDistance = (a, b) => {
+  let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i];
+  return 1 - s;
+};
+
+const rows = parse();
+console.log(`Seeds: ${rows.length}  embeddings: ${useOpenAI ? OPENAI_SOURCE : FALLBACK_SOURCE}`);
+const vecs = await embedAll(rows.map((r) => r.text));
+
+console.log('UMAP (cosine, nNeighbors=12, minDist=0.18, seed=42)…');
+const umap = new UMAP({ nComponents: 2, nNeighbors: 12, minDist: 0.18, spread: 1.0, distanceFn: cosineDistance, random: mulberry32(UMAP_SEED) });
+const coords = umap.fit(vecs.map((v) => Array.from(v)));
+
+// normalise to roughly [-0.95, 0.95], centred on the median, aspect preserved
+const med = (arr) => { const s = [...arr].sort((a, b) => a - b); return s[s.length >> 1]; };
+const mx = med(coords.map((c) => c[0])), my = med(coords.map((c) => c[1]));
+let r = 0; for (const [x, y] of coords) r = Math.max(r, Math.abs(x - mx), Math.abs(y - my));
+const norm = coords.map(([x, y]) => [((x - mx) / r) * 0.95, ((y - my) / r) * 0.95]);
+
+const loo = leaveOneOutScores(vecs, DEFAULTS.k);
+const sorted = [...loo].sort((a, b) => a - b);
+
+const seeds = rows.map((row, i) => {
+  const h = fnv1a(row.text);
+  const total = 60 + (h % 140);
+  const agree = Math.round((total * row.agreePct) / 100);
+  return {
+    id: `s${String(i + 1).padStart(3, '0')}`,
+    text: row.text,
+    topic: row.topic,
+    embedding512: encodeVec(vecs[i]),
+    x: Number(norm[i][0].toFixed(6)),
+    y: Number(norm[i][1].toFixed(6)),
+    looScore: Number(loo[i].toFixed(6)),
+    heatPercentile: Number(percentileOf(sorted, loo[i]).toFixed(2)),
+    agreeCount: agree,
+    disagreeCount: total - agree,
+    isWarmup: row.warmupOrder != null,
+    warmupOrder: row.warmupOrder
+  };
+});
+
+const out = {
+  meta: {
+    version: 1,
+    builtAt: new Date().toISOString(),
+    embeddingSource: useOpenAI ? OPENAI_SOURCE : FALLBACK_SOURCE,
+    embeddingModel: useOpenAI ? EMBED_MODEL : null,
+    dims: EMBED_DIMS,
+    embeddingFormat: 'base64 little-endian Float32Array, L2-normalised',
+    umap: { nNeighbors: 12, minDist: 0.18, metric: 'cosine', randomSeed: UMAP_SEED, library: 'umap-js' },
+    k: DEFAULTS.k,
+    looScoresSorted: sorted.map((s) => Number(s.toFixed(6))),
+    count: seeds.length
+  },
+  seeds
+};
+fs.writeFileSync(path.join(root, 'data/seeds.json'), JSON.stringify(out));
+console.log(`Wrote data/seeds.json (${seeds.length} seeds, ${seeds.filter((s) => s.isWarmup).length} warm-up).`);
