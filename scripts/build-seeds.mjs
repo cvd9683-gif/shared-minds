@@ -10,6 +10,7 @@ import { UMAP } from 'umap-js';
 import { fallbackEmbed, FALLBACK_SOURCE, fnv1a } from '../lib/fallback-embed.mjs';
 import { openaiEmbed, hasOpenAI, OPENAI_SOURCE, EMBED_MODEL, EMBED_DIMS } from '../lib/openai.mjs';
 import { leaveOneOutScores, percentileOf, encodeVec, DEFAULTS } from '../lib/placement.mjs';
+import { parseUserTestFile, normText, userTestId } from '../lib/usertest.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = new Set(process.argv.slice(2));
@@ -32,11 +33,19 @@ function parse() {
     const l = line.trim();
     if (!l || l.startsWith('#')) continue;
     const parts = l.split('|');
-    let warm = null;
+    let warm = null, deciding = false;
     if (/^W\d$/.test(parts[0])) warm = Number(parts.shift().slice(1));
+    else if (parts[0] === 'D') { parts.shift(); deciding = true; }
     const [topic, pct, ...rest] = parts;
-    rows.push({ topic, agreePct: Number(pct), text: rest.join('|').trim(), warmupOrder: warm });
+    const text = rest.join('|').trim();
+    if (rows.some((r) => normText(r.text) === normText(text))) continue; // dedupe
+    rows.push({ topic, agreePct: Number(pct), text, warmupOrder: warm, deciding, source: 'seed' });
   }
+  // User Test 1 takes: real takes from class, no invented vote counts
+  const have = new Set(rows.map((r) => normText(r.text)));
+  const utFile = path.join(root, 'data/user-test-takes.txt');
+  const ut = fs.existsSync(utFile) ? parseUserTestFile(fs.readFileSync(utFile, 'utf8')) : [];
+  for (const text of ut) if (!have.has(normText(text))) rows.push({ topic: 'usertest', agreePct: null, text, warmupOrder: null, source: 'usertest' });
   return rows;
 }
 
@@ -58,7 +67,7 @@ const cosineDistance = (a, b) => {
 };
 
 const rows = parse();
-console.log(`Seeds: ${rows.length}  embeddings: ${useOpenAI ? OPENAI_SOURCE : FALLBACK_SOURCE}`);
+console.log(`Seeds: ${rows.length} (${rows.filter((r) => r.source === 'usertest').length} from User Test 1)  embeddings: ${useOpenAI ? OPENAI_SOURCE : FALLBACK_SOURCE}`);
 const vecs = await embedAll(rows.map((r) => r.text));
 
 console.log('UMAP (cosine, nNeighbors=12, minDist=0.18, seed=42)…');
@@ -76,10 +85,11 @@ const sorted = [...loo].sort((a, b) => a - b);
 
 const seeds = rows.map((row, i) => {
   const h = fnv1a(row.text);
-  const total = 60 + (h % 140);
-  const agree = Math.round((total * row.agreePct) / 100);
+  const total = row.source === 'usertest' ? 0 : 60 + (h % 140);
+  const agree = row.source === 'usertest' ? 0 : Math.round((total * row.agreePct) / 100);
   return {
-    id: `s${String(i + 1).padStart(3, '0')}`,
+    id: row.source === 'usertest' ? userTestId(row.text) : `s${String(i + 1).padStart(3, '0')}`,
+    source: row.source,
     text: row.text,
     topic: row.topic,
     embedding512: encodeVec(vecs[i]),
@@ -90,7 +100,8 @@ const seeds = rows.map((row, i) => {
     agreeCount: agree,
     disagreeCount: total - agree,
     isWarmup: row.warmupOrder != null,
-    warmupOrder: row.warmupOrder
+    warmupOrder: row.warmupOrder,
+    isDeciding: !!row.deciding
   };
 });
 
@@ -110,4 +121,4 @@ const out = {
   seeds
 };
 fs.writeFileSync(path.join(root, 'data/seeds.json'), JSON.stringify(out));
-console.log(`Wrote data/seeds.json (${seeds.length} seeds, ${seeds.filter((s) => s.isWarmup).length} warm-up).`);
+console.log(`Wrote data/seeds.json (${seeds.length} seeds, ${seeds.filter((s) => s.isWarmup).length} warm-up, ${seeds.filter((s) => s.isDeciding).length} deciding).`);

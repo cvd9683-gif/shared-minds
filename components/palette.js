@@ -1,11 +1,11 @@
 export const BG = '#060608';
 export const TIERS = [
-  { name: 'grey', color: '#4a4b50', max: 0.22, step: 4, r: 1.84 },
-  { name: 'purple', color: '#5a5578', max: 0.37, step: 2, r: 0.9 },
-  { name: 'ice', color: '#9bb6c9', max: 0.52, step: 1, r: 0.44 },
-  { name: 'ochre', color: '#d8b84c', max: 0.7, step: 1, r: 0.38 },
-  { name: 'orange', color: '#d97a2b', max: 0.85, step: 1, r: 0.39 },
-  { name: 'red', color: '#d94126', max: 2, step: 1, r: 0.41 }
+  { name: 'grey', color: '#4a4b50', max: 0.22, step: 4, r: 1.76 },
+  { name: 'purple', color: '#5a5578', max: 0.37, step: 2, r: 0.84 },
+  { name: 'ice', color: '#9bb6c9', max: 0.5, step: 1, r: 0.4 },
+  { name: 'ochre', color: '#d8b84c', max: 0.69, step: 1, r: 0.36 },
+  { name: 'orange', color: '#d97a2b', max: 0.84, step: 1, r: 0.38 },
+  { name: 'red', color: '#d94126', max: 2, step: 1, r: 0.4 }
 ];
 export const HOT_TINT = ['#6a6b72', '#7a74a3', '#c4d8e6', '#f0d77a', '#f39a4d', '#ff6a45'];
 export function tierIndex(t) {

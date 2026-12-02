@@ -200,3 +200,107 @@ test('Firebase REST adapter: votes use server-side increments (fetch stubbed)', 
     globalThis.fetch = realFetch;
   }
 });
+
+// ---------- warm-up pool, User Test file, label layout ----------
+import { curateWarmup, classicIndices, arcKey } from '../lib/warmup.mjs';
+import { parseUserTestFile, getRuntimeUserTestTakes, userTestId } from '../lib/usertest.mjs';
+import { layoutLabels, overlaps } from '../components/labels.js';
+import fs from 'node:fs';
+
+const classic = [86, 61, 47, 34, 29, 7].map((p, i) => ({ id: `c${i + 1}`, text: `classic ${i + 1}`, agreeCount: p, disagreeCount: 100 - p, agreePct: p, heatPercentile: 30 + i * 10 }));
+
+test('warm-up: no visitor takes -> the classic 6 starter takes in order', () => {
+  const w = curateWarmup({ classic });
+  assert.deepEqual(w.map((t) => t.id), ['c1', 'c2', 'c3', 'c4', 'c5', 'c6']);
+  assert.ok(w.every((t) => t.source === 'seed'));
+  assert.deepEqual(w.map((t) => t.warmupOrder), [1, 2, 3, 4, 5, 6]);
+});
+
+test('warm-up: mixes up to 3-4 visitor/User Test takes, no duplicates, consensus opener first', () => {
+  const now = Date.now();
+  const visitor = Array.from({ length: 5 }, (_, i) => ({ id: `u${i}`, text: `visitor take ${i}`, kind: 'user', createdAt: now - i * 60000, heatPercentile: 50, agreeCount: 0, disagreeCount: 0 }));
+  visitor.push({ id: 'dup', text: 'Visitor take 0!', kind: 'user', createdAt: now }); // same normalised text as u0
+  const usertest = [{ id: 'ut1', text: 'from the room', source: 'usertest', heatPercentile: 80 }];
+  let seq = 1; const rng = () => ((seq = (seq * 16807) % 2147483647) / 2147483647);
+  const w = curateWarmup({ classic, visitor, usertest, rng, now });
+  assert.equal(w.length, 6);
+  assert.equal(w[0].id, 'c1', 'easy consensus take opens');
+  const fromVisitors = w.filter((t) => t.source !== 'seed');
+  assert.equal(fromVisitors.length, 4, '6+ candidates -> 4 slots');
+  assert.equal(new Set(w.map((t) => t.text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim())).size, 6, 'no duplicate texts');
+  const keys = w.slice(1).map(arcKey);
+  assert.deepEqual(keys, [...keys].sort((a, b) => b - a), 'arc runs from consensus to spicy');
+  const small = curateWarmup({ classic, visitor: visitor.slice(0, 2), rng, now });
+  assert.equal(small.filter((t) => t.source === 'visitor').length, 2);
+  assert.equal(small.filter((t) => t.source === 'seed').length, 4);
+  const ex = curateWarmup({ classic, visitor: visitor.slice(0, 1), exclude: ['u0'], now });
+  assert.deepEqual(ex.map((t) => t.id), ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'], 'own submission excluded');
+  assert.deepEqual(classicIndices(2), [0, 5]);
+  assert.deepEqual(classicIndices(3), [0, 3, 5]);
+});
+
+test('warm-up: deciding takes are eligible right away and shrink as the visitor pool grows', () => {
+  const deciding = [81, 68, 63, 58, 52, 46, 44, 18].map((p, i) => ({ id: `d${i}`, text: `deciding ${i}`, isDeciding: true, agreeCount: p, disagreeCount: 100 - p, agreePct: p }));
+  let seq = 7; const rng = () => ((seq = (seq * 16807) % 2147483647) / 2147483647);
+  const seen = new Set();
+  for (let r = 0; r < 40; r++) {
+    const w = curateWarmup({ classic, deciding, rng });
+    assert.equal(w.length, 6);
+    assert.equal(w[0].id, 'c1');
+    assert.equal(w.filter((t) => t.deciding).length, 3);
+    assert.ok(w.every((t) => t.source === 'seed'), 'deciding takes carry no visitor tag');
+    assert.equal(new Set(w.map((t) => t.id)).size, 6);
+    const keys = w.slice(1).map(arcKey);
+    assert.deepEqual(keys, [...keys].sort((a, b) => b - a));
+    w.filter((t) => t.deciding).forEach((t) => seen.add(t.id));
+  }
+  assert.equal(seen.size, 8, 'all 8 deciding takes rotate through');
+  const now = Date.now();
+  const visitor = Array.from({ length: 6 }, (_, i) => ({ id: `u${i}`, text: `visitor ${i}`, kind: 'user', createdAt: now }));
+  const w = curateWarmup({ classic, deciding, visitor, rng, now });
+  assert.equal(w.filter((t) => t.source === 'visitor').length, 4);
+  assert.equal(w.filter((t) => t.deciding).length, 1);
+  assert.equal(w.length, 6);
+  const w3 = curateWarmup({ classic, deciding, visitor: visitor.slice(0, 3), rng, now });
+  assert.equal(w3.filter((t) => t.deciding).length, 1);
+  assert.equal(w3.length, 6);
+});
+
+test('User Test file: comments/blank/dupes/PII skipped; runtime takes placed, voteable and in the warm-up pool', async () => {
+  const src = '# header\n\nPigeons run this city.\npigeons run this city\nemail me a@b.com about it\nhi\nNobody actually likes brunch lines.\n';
+  assert.deepEqual(parseUserTestFile(src), ['Pigeons run this city.', 'Nobody actually likes brunch lines.']);
+  const file = `/tmp/tc-ut-${process.pid}.txt`;
+  fs.writeFileSync(file, src);
+  process.env.TEMP_CHECK_USERTEST_PATH = file;
+  try {
+    const ut = await getRuntimeUserTestTakes();
+    assert.equal(ut.length, 2);
+    assert.equal(ut[0].id, userTestId('Pigeons run this city.'));
+    assert.ok(Number.isFinite(ut[0].x) && ut[0].heatPercentile >= 0);
+    const list = (await listTakes()).body;
+    assert.ok(list.userTakes.some((t) => t.source === 'usertest'));
+    assert.ok(list.warmup.some((t) => t.source === 'usertest' || t.source === 'visitor'), 'pool takes enter the warm-up');
+    const r = await vote({ takeId: ut[0].id, vote: 'agree', guess: 60 });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.agreeCount, 1);
+  } finally {
+    delete process.env.TEMP_CHECK_USERTEST_PATH;
+    fs.unlinkSync(file);
+  }
+});
+
+test('label layout: dense cluster of boxes -> labels never overlap each other', () => {
+  const boxes = [];
+  const labels = [];
+  for (let i = 0; i < 7; i++) {
+    const b = { x: 400 + (i % 3) * 22, y: 300 + Math.floor(i / 3) * 20, w: 28, h: 28 };
+    boxes.push(b);
+    labels.push({ id: `v${i}`, w: 78, h: 28, anchor: b });
+  }
+  for (let i = 0; i < 5; i++) labels.push({ id: `m${i}`, w: 52, h: 16, anchor: { x: 430 + i * 5, y: 320, w: 4, h: 4 }, optional: true });
+  const placed = layoutLabels(labels, { obstacles: boxes, bounds: { x: 0, y: 0, w: 1200, h: 800 } });
+  for (let a = 0; a < placed.length; a++) for (let b = a + 1; b < placed.length; b++) assert.ok(!overlaps(placed[a].rect, placed[b].rect), `${placed[a].id} vs ${placed[b].id}`);
+  assert.ok(placed.filter((p) => p.id.startsWith('v')).length === 7, 'all required labels placed');
+  assert.ok(placed.some((p) => p.leader), 'pushed labels get leader ticks');
+  assert.ok(placed.every((p) => !p.forced));
+});

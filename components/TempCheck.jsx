@@ -73,26 +73,51 @@ export default function TempCheck() {
   const [pathDone, setPathDone] = useState(false);
   const [autoPaused, setAutoPaused] = useState(false);
   const [autoKey, setAutoKey] = useState(0);
+  const [warmSeq, setWarmSeq] = useState(null);
+  const [blind, setBlind] = useState(false);
+  const [starting, setStarting] = useState(false);
 
-  const warmup = data?.warmup || [];
+  const warmup = warmSeq || data?.warmup || [];
+  const dataReady = Boolean(data);
   const current = warmup[idx];
 
   // ---- data ----
+  const myIds = () => { try { return JSON.parse(localStorage.getItem('tc-mine') || '[]'); } catch { return []; } };
   const load = useCallback(async () => {
     try {
-      const r = await fetch('/api/takes', { cache: 'no-store' });
+      const r = await fetch(`/api/takes?exclude=${encodeURIComponent(myIds().join(','))}`, { cache: 'no-store' });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       setData(await r.json());
+      setLoadError(null);
     } catch (e) { setLoadError(e.message); }
   }, []);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { setBlind(new URLSearchParams(window.location.search).get('blind') === '1'); }, []);
+  // live counts + new takes for everyone, every 20s (the warm-up sequence itself stays frozen once started)
+  useEffect(() => {
+    const id = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 20000);
+    return () => clearInterval(id);
+  }, [load]);
+
+  const begin = async () => {
+    setStarting(true);
+    try {
+      const r = await fetch(`/api/warmup?exclude=${encodeURIComponent(myIds().join(','))}`, { cache: 'no-store' });
+      const j = await r.json();
+      if (r.ok && j.warmup?.length) setWarmSeq(j.warmup); else setWarmSeq(data?.warmup || null);
+    } catch { setWarmSeq(data?.warmup || null); }
+    setStarting(false);
+    setIdx(0);
+    setPhase('warmup');
+  };
 
   const allTakes = useMemo(() => {
     if (!data) return [];
     const list = [...data.seeds, ...data.userTakes];
+    for (const w of warmSeq || []) if (!list.some((t) => t.id === w.id)) list.push(w);
     if (mine && !list.some((t) => t.id === mine.take.id)) list.push(mine.take);
     return list;
-  }, [data, mine]);
+  }, [data, mine, warmSeq]);
 
   // ---- map ----
   useEffect(() => {
@@ -101,7 +126,14 @@ export default function TempCheck() {
       onPointerWorld: (x, y, z) => {
         if (readoutRef.current) readoutRef.current.textContent = `X ${fmtCoord(x)}   Y ${fmtCoord(y)}   Z ${z.toFixed(2)}`;
       },
-      onPathStep: (s) => setPathStep(s)
+      onPathStep: (s) => setPathStep(s),
+      getAvoid: () => {
+        const cr = canvasRef.current.getBoundingClientRect();
+        return [...document.querySelectorAll('.panel, .caption, .legend, .controls, .brand, .steps, .dock, .count')].map((el) => {
+          const r = el.getBoundingClientRect();
+          return { x: r.left - cr.left, y: r.top - cr.top, w: r.width, h: r.height };
+        }).filter((r) => r.w > 0 && r.h > 0);
+      }
     });
     mapRef.current = m;
     if (typeof window !== 'undefined') window.__tempcheck = m; // for QA/debug
@@ -124,7 +156,7 @@ export default function TempCheck() {
 
   useEffect(() => {
     const m = mapRef.current;
-    if (!m || !data) return;
+    if (!m || !dataReady) return;
     if (phase === 'warmup' && current) {
       const t = m.byId?.get(current.id) || current;
       const mobile = window.innerWidth < 760;
@@ -137,7 +169,7 @@ export default function TempCheck() {
       m.setFocus(null);
       m.fitPoints(warmup, window.innerWidth < 760 ? { x0: 0.08, x1: 0.92, y0: 0.08, y1: 0.42 } : { x0: 0.46, x1: 0.94, y0: 0.14, y1: 0.86 }, 1.6);
     } else m.setFocus(null);
-  }, [phase, idx, data, current, warmup, panelLeader]);
+  }, [phase, idx, dataReady, current, warmSeq, panelLeader]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const onResize = () => { if (phase === 'warmup') mapRef.current?.setLeader(panelLeader()); };
@@ -199,6 +231,7 @@ export default function TempCheck() {
       const wait = Math.max(0, 1400 - (performance.now() - started));
       await new Promise((res) => setTimeout(res, wait));
       setMine(json);
+      try { localStorage.setItem('tc-mine', JSON.stringify([...myIds(), json.take.id].slice(-30))); } catch {}
       startPath(json.take);
     } catch {
       setPlaceError('Network hiccup. Try again.');
@@ -224,7 +257,7 @@ export default function TempCheck() {
     const m = mapRef.current;
     m.setPath(null); m.setOwn(null);
     setVotes({}); setResults({}); setIdx(0); setChoice(null); setReveal(null); setGuess(50); setTouched(false);
-    setDraft(''); setMine(null); setPlaceError(null); setPhase('intro'); setHover(null);
+    setDraft(''); setMine(null); setPlaceError(null); setPhase('intro'); setHover(null); setWarmSeq(null);
     load();
   };
 
@@ -252,14 +285,14 @@ export default function TempCheck() {
         <section className="panel intro" ref={panelRef}>
           <div className="eyebrow"><span>TEMP CHECK</span><span className="mono">{takeCount ? `${takeCount} TAKES` : 'LOADING'}</span></div>
           <h1>Is your opinion actually rare?</h1>
-          <p className="lede">Every dot cluster is an anonymous take. Ideas lots of people share pool together and run cool. Takes almost nobody shares sit on the edges and burn.</p>
+          <p className="lede">{blind ? 'Every dot cluster is an anonymous take. Vote, guess the crowd, then add your own and see where it lands.' : 'Every dot cluster is an anonymous take. Ideas lots of people share pool together and run cool. Takes almost nobody shares sit on the edges and burn.'}</p>
           <ul className="howto mono">
             <li><span>01</span>Vote on 6 takes and guess the crowd</li>
             <li><span>02</span>Drop your own, anonymously</li>
             <li><span>03</span>Watch where you land</li>
           </ul>
           {loadError && <p className="error">Could not load the map ({loadError}). <button className="link" onClick={load}>Retry</button></p>}
-          <button className="btn primary wide" disabled={!data} onClick={() => setPhase('warmup')}>Begin<span className="arrow">→</span></button>
+          <button className="btn primary wide" disabled={!data || starting} onClick={begin}>Begin<span className="arrow">→</span></button>
           <p className="fine mono">NO ACCOUNTS · NO NAMES · NOTHING TO PERFORM</p>
         </section>
       )}
@@ -268,6 +301,9 @@ export default function TempCheck() {
         <section className="panel warm" ref={panelRef} onPointerEnter={() => reveal && setAutoPaused(true)}>
           <div className="eyebrow"><span>01 — WARM UP</span><span className="mono">{idx + 1} / {warmup.length}</span></div>
           <div className="progress">{warmup.map((w, i) => <i key={w.id} className={i < idx ? 'done' : i === idx ? 'now' : ''} />)}</div>
+          {current.source && current.source !== 'seed' && (
+            <div className="tag-row"><span className="tag">{current.source === 'visitor' && Date.now() - (current.createdAt || 0) < 6 * 3.6e6 ? 'LIVE SUBMISSION' : 'VISITOR TAKE'}</span><span className="mono dimtext">ANONYMOUS</span></div>
+          )}
           <blockquote className="take-text">{current.text}</blockquote>
 
           {!reveal && (
@@ -300,7 +336,9 @@ export default function TempCheck() {
                 <div><dt>OFF BY</dt><dd>{reveal.diff}</dd></div>
                 <div><dt>VOTES</dt><dd>{reveal.agreeCount + reveal.disagreeCount}</dd></div>
               </dl>
-              <p className="verdict">{verdict(reveal.diff)} {reveal.majority ? 'You are with the majority on this one.' : 'You are in the minority on this one.'}</p>
+              <p className="verdict">{reveal.agreeCount + reveal.disagreeCount < 5
+                ? <>Early read: only {reveal.agreeCount + reveal.disagreeCount} {reveal.agreeCount + reveal.disagreeCount === 1 ? 'vote' : 'votes'} so far. You just moved the needle for everyone after you.</>
+                : <>{verdict(reveal.diff)} {reveal.majority ? 'You are with the majority on this one.' : 'You are in the minority on this one.'}</>}</p>
               <button className="btn primary wide next" onClick={next}>
                 {idx < warmup.length - 1 ? 'Next take' : 'Drop your take'}<span className="arrow">→</span>
                 {!autoPaused && <span key={autoKey} className="auto" style={{ animationDuration: `${AUTO_ADVANCE_MS}ms` }} />}
@@ -352,22 +390,23 @@ export default function TempCheck() {
 
       {(phase === 'path' && pathDone && showCard && myTake) && (
         <section className="panel result" ref={panelRef}>
-          <div className="eyebrow"><span>03 — YOUR TAKE</span><span className="mono">{fmtCoord(myTake.x)}  {fmtCoord(myTake.y)}</span></div>
+          <div className="eyebrow"><span>03 — WHERE YOU LANDED</span><button className="close mono" onClick={explore} aria-label="Hide card">HIDE</button></div>
           <blockquote className="take-text own">{myTake.text}</blockquote>
+          <div className="coords mono"><span>X {fmtCoord(myTake.x)}</span><span>Y {fmtCoord(myTake.y)}</span></div>
           <div className="temp-read">
             <div className="temp-num mono" style={{ color: heatColor(myTake.heatPercentile / 100) }}>{myTake.heatPercentile.toFixed(1)}<small>°</small></div>
             <div className="temp-copy">
-              <div className="micro">HEAT · RARER THAN {Math.round(myTake.heatPercentile)}% OF THE MAP</div>
+              <div className="micro">RARER THAN {Math.round(myTake.heatPercentile)}% OF THE MAP</div>
               <p>{heatWords(myTake.heatPercentile)}</p>
             </div>
           </div>
           <HeatBar value={myTake.heatPercentile} />
           {mine?.neighbors?.length > 0 && (
             <div className="neighbors">
-              <div className="micro">CLOSEST TAKES ON THE MAP</div>
+              <div className="micro">NEAREST TAKES</div>
               <ol>
-                {mine.neighbors.slice(0, 3).map((n) => (
-                  <li key={n.id}><span className="mono">{Math.round(Math.max(0, n.similarity) * 100)}</span>{n.text}</li>
+                {mine.neighbors.slice(0, 3).map((n, i) => (
+                  <li key={n.id}><span className="mono idx">0{i + 1}</span><span className="ntext">{n.text}</span><span className="mono sim">{Math.max(0, n.similarity).toFixed(2)}</span></li>
                 ))}
               </ol>
             </div>
@@ -400,7 +439,7 @@ export default function TempCheck() {
       )}
 
       <footer className="chrome-bottom">
-        <Legend />
+        <Legend hideCaption={blind} />
         <div className="count mono">{takeCount ? `${takeCount} TAKES ON THE MAP` : ''}</div>
         <div className="controls">
           <div className="readout mono" ref={readoutRef}>X 0.000000   Y 0.000000   Z 1.00</div>

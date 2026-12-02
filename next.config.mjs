@@ -2,6 +2,6 @@
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
-  outputFileTracingIncludes: { '/api/**/*': ['./data/seeds.json'] }
+  outputFileTracingIncludes: { '/api/**/*': ['./data/seeds.json', './data/user-test-takes.txt'] }
 };
 export default nextConfig;

@@ -1,0 +1,12 @@
+# Temp Check: User Test 1 takes (paper / sticky-note takes from class)
+#
+# One take per line, exactly as written. Blank lines and lines starting with # are ignored.
+# Takes added here go onto the map and into the Step 1 warm-up pool on the next request
+# (no rebuild needed: the server places them with the same kNN pipeline as live submissions).
+# Optional: run `npm run build-seeds` afterwards to bake them into the frozen UMAP layout.
+#
+# Keep them anonymous: no names, emails, handles or phone numbers (those lines are skipped).
+# Max 140 characters per take.
+#
+# Example (remove the leading "# " to use it):
+# Airport carpet is the most beautiful design object in America.

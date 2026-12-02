@@ -3,7 +3,7 @@ import { RAMP } from './palette.js';
 // Bivariate diamond key: rarity (cool -> hot) x crowd agreement (low -> high).
 // Rarity = colour, agreement = dot size, read the same way as the take nodes on the map.
 const COLORS = [RAMP[0], RAMP[1], RAMP[2], RAMP[3], RAMP[5]];
-export default function Legend() {
+export default function Legend({ hideCaption = false }) {
   const n = 5, d = 9.5, cx = 92, cy = 70;
   const dots = [];
   for (let a = 0; a < n; a++) {
@@ -25,7 +25,7 @@ export default function Legend() {
         <text transform={`translate(${cx + 21} ${bottomY + 24}) rotate(-45)`} className="lg-axis">RARITY →</text>
         <text transform={`translate(${cx - 21} ${bottomY + 24}) rotate(45)`} textAnchor="end" className="lg-axis">← AGREEMENT</text>
       </svg>
-      <figcaption>Cool is common. Hot is rare.</figcaption>
+      {!hideCaption && <figcaption>Cool is common. Hot is rare.</figcaption>}
     </figure>
   );
 }

@@ -1,5 +1,7 @@
 # Temp Check seed takes. Format: topic|crowd agree %|text
 # Lines starting with W1..W6 are the warm-up takes, in order.
+# Lines starting with D are "deciding" takes (Cathy's PG controversial set): always eligible
+# for the Step 1 warm-up and rotated in alongside the classic starters.
 W1|work|86|Most meetings could have been an email.
 W2|social|61|Texting is better than calling, even with your closest friends.
 W3|travel|47|Reclining your seat on a plane is fine.
@@ -167,7 +169,7 @@ school|53|Handwriting notes is better than typing them.
 school|16|Exams should be open-AI, not just open-book.
 school|31|Teachers should be paid like tech workers.
 school|25|Final projects are better when they're a little chaotic.
-habits|61|Making your bed every morning is pointless.
+D|habits|46|Making the bed every morning is a waste of time.
 habits|47|Night showers are better than morning showers.
 habits|38|Waking up at 5 am is not a personality trait.
 habits|29|Naps are the best part of the day.
@@ -250,3 +252,10 @@ work|67|Standups should be written, not spoken.
 work|72|Nobody reads the meeting notes, including the person who wrote them.
 work|76|Every meeting should have a hard stop at 25 minutes.
 work|63|An email can be ignored politely. A meeting cannot.
+D|food|44|Double dipping is not that gross.
+D|food|81|Milk should never be poured before cereal.
+D|food|58|It is perfectly acceptable to eat pizza with a fork.
+D|nyc|63|Stand right, walk left on the escalator should be a law.
+D|nyc|52|Talking to strangers on the subway is completely fine.
+D|media|18|Talking during most mainstream movies is fine.
+D|habits|68|You should always take your shoes off in the house.

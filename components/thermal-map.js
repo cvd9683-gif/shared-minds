@@ -5,6 +5,7 @@
 //   offscreen layer and re-rendered only when the view changes.
 // - Overlay (every frame): take nodes, target rings, focus box, white path trace, hover pixels.
 import { BG, TIERS, HOT_TINT, tierIndex, heatColor } from './palette.js';
+import { layoutLabels, leaderSegment } from './labels.js';
 
 const G = 256;          // field grid resolution
 const B = 1.32;         // field world half-extent
@@ -13,6 +14,7 @@ const DOT_PX = 6.2;     // target fine-dot pitch on screen at zoom 1 (css px)
 const MONO = '10px "IBM Plex Mono", "JetBrains Mono", ui-monospace, Menlo, monospace';
 const MONO_S = '9px "IBM Plex Mono", "JetBrains Mono", ui-monospace, Menlo, monospace';
 const SANS_CAPS = '500 9px "Helvetica Neue", Helvetica, Inter, Arial, sans-serif';
+const SANS_CAPS_B = '600 10px "Helvetica Neue", Helvetica, Inter, Arial, sans-serif';
 
 function hash2(i, j, k = 0) {
   let h = (i * 374761393 + j * 668265263 + k * 2147483647) | 0;
@@ -443,7 +445,7 @@ export class ThermalMap {
     this._drawRings(ctx, t);
     if (this.pointer && this.pointers.size === 0) this._drawHoverPixels(ctx, t);
     this._drawFocus(ctx, now);
-    this._drawPath(ctx, now, t);
+    this._drawPath(ctx, now);
     this._drawOwn(ctx, t);
     this._drawHoverBox(ctx);
     if (this.hover && this.opts.onHover && (this.flight || changed)) this.opts.onHover(this._hoverInfo(this.hover));
@@ -508,36 +510,46 @@ export class ThermalMap {
   }
 
   _drawHoverPixels(ctx, t) {
-    // Square-cell thermal disturbance around the cursor (ref 4): the round halftone dots
-    // under the pointer snap to a pixel grid and run hotter in a slow expanding wave.
+    // Square-cell thermal disturbance around the cursor (ref 4): round halftone dots under the
+    // pointer snap to a crisp pixel grid and run one to two tiers hotter in a slow outward wave.
     const p = this.pointer;
-    const R = 120;
+    const R = 104;
     const f = this.layerF || this._lod(this.view.zoom);
     const fpx = f * this.scale;
     const [wx0, wy0] = this.s2w(p.x - R, p.y - R);
     const [wx1, wy1] = this.s2w(p.x + R, p.y + R);
-    const frame = Math.floor(t * 10);
-    const sz = Math.max(2, Math.round(fpx) - 1);
+    const frame = Math.floor(t * 9);
+    const cell = Math.ceil(fpx);
+    const sz = Math.max(2, cell - 1);
+    let ci = null, cj = null, cd = Infinity;
     for (let j = Math.floor(wy0 / f); j <= Math.ceil(wy1 / f); j++) {
       for (let i = Math.floor(wx0 / f); i <= Math.ceil(wx1 / f); i++) {
         const [x, y] = this.w2s(i * f, j * f);
         const d = Math.hypot(x - p.x, y - p.y);
         if (d > R) continue;
+        if (d < cd) { cd = d; ci = x; cj = y; }
         const edge = 1 - d / R;
-        const wave = 0.5 + 0.5 * Math.sin(d * 0.07 - t * 4.2);
         const q = hash2(i, j, frame);
-        // ragged, flickering edge; solid core
-        if (q > Math.pow(edge, 0.6) * 1.15) continue;
+        // solid core, ragged flickering rim
+        if (edge < 0.45 && q > Math.pow(edge / 0.45, 0.8)) continue;
         const temp = this.temp(i * f, j * f, i, j);
-        if (temp < 0 && q > edge * 0.5) continue;
-        const base = temp < 0 ? 0.15 : temp;
-        const ti = clamp(tierIndex(base + edge * wave * 0.42), 0, HOT_TINT.length - 1);
-        ctx.globalAlpha = 0.6 + 0.4 * edge;
+        if (temp < 0 && q > edge * 0.6) continue;
+        const wave = 0.5 + 0.5 * Math.sin(d * 0.075 - t * 4);
+        const base = temp < 0 ? 0.12 : temp;
+        const ti = clamp(tierIndex(base + (0.12 + edge * wave * 0.4)), 0, HOT_TINT.length - 1);
+        const x0 = Math.round(x - cell / 2), y0 = Math.round(y - cell / 2);
+        ctx.globalAlpha = 1;
         ctx.fillStyle = BG;
-        ctx.fillRect(Math.round(x - fpx / 2), Math.round(y - fpx / 2), Math.ceil(fpx), Math.ceil(fpx));
-        ctx.fillStyle = q < 0.04 * edge ? '#ffffff' : HOT_TINT[ti];
-        ctx.fillRect(Math.round(x - sz / 2), Math.round(y - sz / 2), sz, sz);
+        ctx.fillRect(x0, y0, cell, cell);
+        ctx.globalAlpha = edge < 0.3 ? 0.55 + edge * 1.5 : 1;
+        ctx.fillStyle = q < 0.025 * edge ? '#ffffff' : HOT_TINT[ti];
+        ctx.fillRect(x0, y0, sz, sz);
       }
+    }
+    // crisp 1px reticle on the lattice cell under the pointer
+    if (ci != null && !this.hover) {
+      ctx.globalAlpha = 0.9; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1;
+      ctx.strokeRect(Math.round(ci - cell / 2) - 1.5, Math.round(cj - cell / 2) - 1.5, cell + 2, cell + 2);
     }
     ctx.globalAlpha = 1;
   }
@@ -610,9 +622,15 @@ export class ThermalMap {
     }
   }
 
-  _drawPath(ctx, now, t) {
+  _avoidRects(now) {
+    if (!this.opts.getAvoid) return [];
+    if (!this._avoidAt || now - this._avoidAt > 300) { this._avoid = this.opts.getAvoid() || []; this._avoidAt = now; }
+    return this._avoid;
+  }
+
+  _drawPath(ctx, now) {
     const steps = this.path;
-    if (!steps || steps.length < 2) return;
+    if (!steps || steps.length < 2) { this.labelRects = []; return; }
     const SEG = 820, HOLD = 260;
     const elapsed = now - this.pathStart;
     if (elapsed < 0) return;
@@ -621,67 +639,95 @@ export class ThermalMap {
     const nSeg = steps.length - 1;
     const pts = steps.map((s) => this.w2s(s.x, s.y));
     const dimA = this.mode === 'explore' ? 0.38 : 1;
-    ctx.save();
-    ctx.globalAlpha = 1;
-    let ownBox = null;
-    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1;
+    const boxes = [];   // {x,y,w,h, alpha, own}
+    const labels = [];  // layout requests
+    const lines = [];   // deferred trail/influence lines
+    const markers = [];
     for (let k = 1; k <= nSeg; k++) {
-      const segStart = (k - 1) * per;
-      const local = clamp((elapsed - segStart) / SEG, 0, 1);
+      const local = clamp((elapsed - (k - 1) * per) / SEG, 0, 1);
       if (local <= 0) break;
       const e = ease(local);
       const [ax, ay] = pts[k - 1], [bx, by] = pts[k];
       const st = steps[k];
       const isOwn = st.kind === 'own';
-      // box around the take this step reacted to (appears first)
       if (st.take) {
         const [tx, ty] = this.w2s(st.take.x, st.take.y);
-        const half = isOwn ? 26 : 15;
-        const boxArgs = [tx, ty, half + (1 - e) * 10, {
-          label: isOwn ? `${fmtCoord(st.take.x)}  ${fmtCoord(st.take.y)}` : fmtCoord(st.take.x),
-          sub: isOwn ? `YOUR TAKE · ${(st.take.heatPercentile ?? 50).toFixed(1)}°` : st.vote === 'agree' ? 'AGREE' : 'DISAGREE',
-          alpha: e * dimA
-        }];
-        if (isOwn) ownBox = boxArgs; else this._box(ctx, ...boxArgs);
-        if (!isOwn && local >= 1) {
-          // faint influence line from the marker to the take (pull / push)
-          this._line(ctx, bx, by, tx, ty, 0.5 * dimA, st.vote === 'agree' ? null : [2, 3]);
+        const half = Math.round((isOwn ? 24 : 14) + (1 - e) * 10);
+        const box = { x: Math.round(tx - half) + 0.5, y: Math.round(ty - half) + 0.5, w: half * 2, h: half * 2, alpha: e * dimA, own: isOwn, cx: tx, cy: ty };
+        boxes.push(box);
+        if (local > 0.3 && dimA === 1) {
+          labels.push(isOwn
+            ? { id: 'own', kind: 'own', l1: `YOUR TAKE  ${(st.take.heatPercentile ?? 50).toFixed(1)}°`, l2: `${fmtCoord(st.take.x)}  ${fmtCoord(st.take.y)}`, anchor: box, alpha: clamp((local - 0.3) / 0.4, 0, 1), rings: [0, 12, 26, 44, 66, 92, 124] }
+            : { id: `v${k}`, kind: 'vote', l1: `${String(k).padStart(2, '0')}  ${st.vote === 'agree' ? 'AGREE' : 'DISAGREE'}`, l2: fmtCoord(st.take.x), anchor: box, alpha: clamp((local - 0.3) / 0.4, 0, 1) });
         }
+        if (!isOwn && local >= 1) lines.push({ ax: bx, ay: by, bx: tx, by: ty, a: 0.5 * dimA, dash: st.vote === 'agree' ? null : [2, 3] });
       }
-      // trail segment, growing
       const cx = ax + (bx - ax) * e, cy = ay + (by - ay) * e;
-      this._line(ctx, ax, ay, cx, cy, dimA);
+      lines.push({ ax, ay, bx: cx, by: cy, a: dimA });
       if (local >= 1) {
-        // midpoint readout
         const len = Math.hypot(bx - ax, by - ay);
-        if (len > 90 && dimA === 1) {
-          const nx = -(by - ay) / len, ny = (bx - ax) / len;
+        if (len > 70 && dimA === 1) {
           const d = Math.hypot(st.x - steps[k - 1].x, st.y - steps[k - 1].y);
-          ctx.font = MONO_S;
-          this._text(ctx, (st.vote === 'disagree' ? '-' : '') + (d * 100).toFixed(4), (ax + bx) / 2 + nx * 12, (ay + by) / 2 + ny * 12, 0.9);
+          labels.push({ id: `m${k}`, kind: 'mid', l1: null, l2: (st.vote === 'disagree' ? '-' : '') + (d * 100).toFixed(4), anchor: { x: (ax + bx) / 2 - 2, y: (ay + by) / 2 - 2, w: 4, h: 4 }, optional: true, alpha: 0.9, rings: [0, 8, 18] });
         }
-      }
-      // marker square
-      ctx.fillStyle = '#fff'; ctx.globalAlpha = dimA;
-      if (local >= 1) ctx.fillRect(Math.round(bx) - 2, Math.round(by) - 2, 5, 5);
-      else ctx.fillRect(Math.round(cx) - 3, Math.round(cy) - 3, 7, 7);
-      ctx.globalAlpha = 1;
+        markers.push({ x: bx, y: by, big: false });
+      } else markers.push({ x: cx, y: cy, big: true });
     }
-    if (ownBox) this._box(ctx, ...ownBox);
-    ctx.restore();
-    // start marker
+    // start marker + label
     const [sx, sy] = pts[0];
-    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1; ctx.globalAlpha = dimA;
-    ctx.strokeRect(Math.round(sx) - 3.5, Math.round(sy) - 3.5, 7, 7);
+    boxes.push({ x: Math.round(sx) - 3.5, y: Math.round(sy) - 3.5, w: 7, h: 7, alpha: dimA, start: true });
+    if (dimA === 1) labels.push({ id: 'start', kind: 'mid', l1: null, l2: 'START  0.000000', anchor: { x: sx - 4, y: sy - 4, w: 8, h: 8 }, optional: true, alpha: 0.85 });
+
+    // 1) lines under everything
+    for (const l of lines) this._line(ctx, l.ax, l.ay, l.bx, l.by, l.a, l.dash);
+    // 2) boxes (with ticks) — own box last so it sits on top
+    for (const bx of [...boxes.filter((b) => !b.own), ...boxes.filter((b) => b.own)]) {
+      if (bx.start) { ctx.globalAlpha = bx.alpha; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1; ctx.strokeRect(bx.x, bx.y, bx.w, bx.h); ctx.globalAlpha = 1; continue; }
+      this._box(ctx, bx.cx, bx.cy, bx.w / 2, { alpha: bx.alpha });
+    }
+    for (const m of markers) { ctx.fillStyle = '#fff'; ctx.globalAlpha = dimA; const r = m.big ? 3 : 2; ctx.fillRect(Math.round(m.x) - r, Math.round(m.y) - r, r * 2 + 1, r * 2 + 1); }
     ctx.globalAlpha = 1;
-    ctx.font = MONO_S;
-    if (dimA === 1) this._text(ctx, 'START  0.000000', Math.round(sx) + 9, Math.round(sy) + 3, 0.85);
-    const total = nSeg * per;
+    // 3) labels, de-collided
+    for (const L of labels) this._measureLabel(ctx, L);
+    const order = [...labels.filter((l) => l.kind === 'vote'), ...labels.filter((l) => l.kind === 'own'), ...labels.filter((l) => l.kind === 'mid')];
+    const placed = layoutLabels(order, {
+      obstacles: boxes.map((b) => ({ x: b.x - 3, y: b.y - 3, w: b.w + 6, h: b.h + 6 })),
+      avoid: this._avoidRects(now),
+      bounds: { x: 6, y: 6, w: this.w - 12, h: this.h - 12 }
+    });
+    for (const P of placed) this._drawLabel(ctx, P);
+    this.labelRects = placed.map((p) => ({ id: p.id, ...p.rect, forced: p.forced }));
+
     this.pathProgress = clamp(segFloat / nSeg, 0, 1);
     this.pathStep = Math.min(nSeg, Math.floor(segFloat) + 1);
-    if (!this.pathDone && elapsed > total) { this.pathDone = true; this.onPathDone?.(); }
+    if (!this.pathDone && elapsed > nSeg * per) { this.pathDone = true; this.onPathDone?.(); }
     if (this.opts.onPathStep && this._lastStep !== this.pathStep) { this._lastStep = this.pathStep; this.opts.onPathStep(this.pathStep, nSeg); }
-    void t;
+  }
+
+  _measureLabel(ctx, L) {
+    const PADX = 4, LH1 = 12, LH2 = 12;
+    let w = 0, h = 4;
+    if (L.l1) { ctx.font = L.kind === 'own' ? SANS_CAPS_B : SANS_CAPS; ctx.letterSpacing = '1.5px'; w = Math.max(w, ctx.measureText(L.l1).width); ctx.letterSpacing = '0px'; h += LH1; }
+    if (L.l2) { ctx.font = L.kind === 'mid' ? MONO_S : MONO; w = Math.max(w, ctx.measureText(L.l2).width); h += LH2; }
+    L.w = Math.ceil(w + PADX * 2); L.h = h;
+  }
+
+  _drawLabel(ctx, P) {
+    const r = P.rect, a = P.alpha ?? 1;
+    if (P.leader) {
+      const [x1, y1, x2, y2] = leaderSegment(P.anchor, r);
+      ctx.globalAlpha = a * 0.9; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(Math.round(x1) + 0.5, Math.round(y1) + 0.5); ctx.lineTo(Math.round(x2) + 0.5, Math.round(y2) + 0.5); ctx.stroke();
+    }
+    ctx.globalAlpha = a * (P.kind === 'mid' ? 0.78 : 0.9);
+    ctx.fillStyle = BG;
+    ctx.fillRect(r.x, r.y, r.w, r.h);
+    ctx.globalAlpha = a;
+    ctx.fillStyle = '#fff';
+    let y = r.y + 2;
+    if (P.l1) { ctx.font = P.kind === 'own' ? SANS_CAPS_B : SANS_CAPS; ctx.letterSpacing = '1.5px'; ctx.fillText(P.l1, r.x + 4, y + 9); ctx.letterSpacing = '0px'; y += 12; }
+    if (P.l2) { ctx.font = P.kind === 'mid' ? MONO_S : MONO; ctx.globalAlpha = a * (P.l1 ? 0.82 : 1); ctx.fillText(P.l2, r.x + 4, y + 9); }
+    ctx.globalAlpha = 1;
   }
 
   _drawOwn(ctx, t) {

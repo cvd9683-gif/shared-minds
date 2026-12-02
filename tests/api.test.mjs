@@ -25,14 +25,14 @@ test('GET /api/takes returns seeds (no embeddings), user takes and the 6 warm-up
   const s = body.seeds[0];
   for (const k of ['id', 'text', 'x', 'y', 'heatPercentile', 'agreeCount', 'disagreeCount', 'agreePct', 'isWarmup']) assert.ok(k in s, `seed has ${k}`);
   assert.ok(!('embedding512' in s), 'embeddings stay server-side');
-  assert.deepEqual(body.warmup.map((w) => w.text), [
-    'Most meetings could have been an email.',
-    'Texting is better than calling, even with your closest friends.',
-    'Reclining your seat on a plane is fine.',
-    'A hot dog is a sandwich.',
-    'The subway is the best place in New York to think.',
-    'Cereal tastes better with water than milk.'
-  ]);
+  assert.equal(body.warmup.length, 6);
+  assert.equal(body.warmup[0].text, 'Most meetings could have been an email.', 'consensus opener');
+  if (body.poolSize === 0) {
+    const ds = body.warmup.filter((w) => w.isDeciding);
+    assert.equal(ds.length, 3, 'three of Cathy\'s deciding takes rotate into a fresh warm-up');
+    assert.equal(body.warmup.filter((w) => w.isWarmup && w.warmupOrder && !w.isDeciding).length, 3);
+  }
+  assert.equal(body.seeds.filter((s) => s.isDeciding).length, 8, 'all 8 deciding takes are seeded');
   assert.ok(Array.isArray(body.userTakes));
 });
 
@@ -48,7 +48,7 @@ test('POST /api/vote validates and updates counts', async () => {
   assert.equal(r.body.agreeCount, w.agreeCount);
   assert.ok(r.body.agreePct > 0 && r.body.agreePct < 100);
   const { body: t2 } = await get('/api/takes');
-  assert.equal(t2.warmup[3].disagreeCount, w.disagreeCount + 1, 'vote persisted');
+  assert.equal([...t2.seeds, ...t2.userTakes].find((x) => x.id === w.id).disagreeCount, w.disagreeCount + 1, 'vote persisted');
 });
 
 test('POST /api/place validates, moderates, and places with kNN', async () => {
@@ -68,4 +68,27 @@ test('POST /api/place validates, moderates, and places with kNN', async () => {
   assert.ok(r.body.take.heatPercentile >= 0 && r.body.take.heatPercentile <= 100);
   const { body: t } = await get('/api/takes');
   assert.ok(t.userTakes.some((u) => u.id === r.body.take.id), 'new take shows up in /api/takes');
+});
+
+test('GET /api/warmup recirculates submitted takes (and excludes your own)', async () => {
+  const placed = await post('/api/place', { text: 'Every bodega should have a reading nook.' });
+  assert.equal(placed.status, 200);
+  const id = placed.body.take.id;
+  let seen = false;
+  for (let i = 0; i < 25 && !seen; i++) {
+    const { status, body } = await get('/api/warmup');
+    assert.equal(status, 200);
+    assert.equal(body.warmup.length, 6);
+    assert.equal(new Set(body.warmup.map((w) => w.id)).size, 6, 'no duplicates');
+    assert.ok(body.warmup.filter((w) => w.source !== 'seed').length <= 4);
+    seen = body.warmup.some((w) => w.id === id && w.source === 'visitor');
+  }
+  assert.ok(seen, 'a fresh submission shows up in the warm-up pool');
+  for (let i = 0; i < 10; i++) {
+    const { body } = await get(`/api/warmup?exclude=${id}`);
+    assert.ok(!body.warmup.some((w) => w.id === id), 'excluded for its author');
+  }
+  const v = await post('/api/vote', { takeId: id, vote: 'agree', guess: 50 });
+  assert.equal(v.status, 200);
+  assert.equal(v.body.agreeCount, 1, 'visitor takes collect live votes');
 });

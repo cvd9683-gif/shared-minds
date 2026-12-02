@@ -65,8 +65,16 @@ await submit.click();
 // Step 3 — path replay
 await page.locator('.caption').waitFor({ timeout: 10000 });
 step('path replay started');
-await page.waitForFunction(() => (window.__tempcheck?.pathStep || 0) >= 7, null, { timeout: 20000 });
-await page.waitForTimeout(950);
+await page.waitForFunction(() => (window.__tempcheck?.pathStep || 0) >= 7 && window.__tempcheck.pathDone === false, null, { timeout: 20000 });
+await page.waitForTimeout(1300);
+const labelCheck = await page.evaluate(() => {
+  const r = window.__tempcheck.labelRects || [];
+  const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  let n = 0; for (let i = 0; i < r.length; i++) for (let j = i + 1; j < r.length; j++) if (hit(r[i], r[j])) n++;
+  return { labels: r.length, overlaps: n, forced: r.filter((x) => x.forced).length };
+});
+step(`path labels: ${labelCheck.labels} placed, ${labelCheck.overlaps} overlapping pairs, ${labelCheck.forced} forced`);
+if (labelCheck.overlaps || labelCheck.forced) throw new Error('label collision on the path overlay');
 await shot('04-path-replay.png');
 await page.locator('.panel.result').waitFor({ timeout: 10000 });
 const heat = await page.locator('.temp-num').innerText();
@@ -110,6 +118,43 @@ const fps = await page.evaluate(async () => {
   return frames / ((performance.now() - t0) / 1000);
 });
 step(`pan perf ≈ ${fps.toFixed(0)} fps (headless, 2x DPR)`);
+
+// Blind mode: legend caption hidden
+const blindCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
+const blind = await blindCtx.newPage();
+blind.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') problems.push(`${m.type()}: ${m.text()}`); });
+await blind.goto(BASE + '/?blind=1', { waitUntil: 'networkidle' });
+await blind.waitForFunction(() => !document.querySelector('.intro .btn.primary')?.disabled);
+await blind.waitForTimeout(1500);
+const capBlind = await blind.locator('.legend figcaption').count();
+const capNormal = await page.locator('.legend figcaption').count();
+step(`?blind=1 caption count: ${capBlind} (normal: ${capNormal})`);
+if (capBlind !== 0 || capNormal !== 1) throw new Error('blind mode caption check failed');
+await blind.screenshot({ path: `${OUT}/06-blind-mode.png` }); step(`screenshot ${OUT}/06-blind-mode.png`);
+
+// Recirculation: a fresh visitor (new browser, no localStorage) gets submitted takes in Step 1
+let found = null;
+for (let attempt = 0; attempt < 6 && !found; attempt++) {
+  await blind.goto(BASE, { waitUntil: 'networkidle' });
+  await blind.waitForFunction(() => !document.querySelector('.intro .btn.primary')?.disabled);
+  await blind.getByRole('button', { name: /Begin/ }).click();
+  for (let i = 0; i < 6; i++) {
+    await blind.locator('.warm .take-text').waitFor();
+    if (await blind.locator('.warm .tag').count()) {
+      found = { i: i + 1, tag: await blind.locator('.warm .tag').innerText(), text: await blind.locator('.warm .take-text').innerText() };
+      await blind.waitForTimeout(1400);
+      await blind.screenshot({ path: `${OUT}/07-recirculated-warmup.png` });
+      break;
+    }
+    await blind.getByRole('button', { name: 'Agree', exact: true }).click();
+    await blind.getByRole('button', { name: /Lock in/ }).click();
+    await blind.getByRole('button', { name: /Next take|Drop your take/ }).click();
+  }
+}
+if (!found) throw new Error('submitted take never recirculated into the warm-up');
+step(`recirculated: warm-up card ${found.i} tagged "${found.tag}": "${found.text}"`);
+step(`screenshot ${OUT}/07-recirculated-warmup.png`);
+await blindCtx.close();
 
 console.log('\nAPI calls:\n  ' + [...new Set(apiCalls)].join('\n  '));
 const real = problems.filter((p) => !(p.includes('422') && (p.includes('/api/place') || p.includes('Unprocessable'))));
