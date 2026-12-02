@@ -5,7 +5,8 @@ import { topK, weightsFor, placeTake, percentileOf, leaveOneOutScores, raritySco
 import { fallbackEmbed, DIMS } from '../lib/fallback-embed.mjs';
 import { fallbackModerate } from '../lib/moderation-fallback.mjs';
 import { computePath } from '../lib/path.mjs';
-import { place, vote, listTakes, health, cleanText } from '../lib/api.mjs';
+import { place, vote, listTakes, health, cleanText, getTake } from '../lib/api.mjs';
+import { tempFromAgree, agreeFromTemp, tempWord, guessVerdict, predictionVerdict, serializeRun, parseRun } from '../lib/temperature.mjs';
 import { store } from '../lib/store.mjs';
 
 process.env.TEMP_CHECK_STORE_PATH = `/tmp/tc-unit-${process.pid}.json`;
@@ -303,4 +304,54 @@ test('label layout: dense cluster of boxes -> labels never overlap each other', 
   assert.ok(placed.filter((p) => p.id.startsWith('v')).length === 7, 'all required labels placed');
   assert.ok(placed.some((p) => p.leader), 'pushed labels get leader ticks');
   assert.ok(placed.every((p) => !p.forced));
+});
+
+test('temperature scale: crowd % maps to temperature and back, words follow the scale', () => {
+  assert.equal(tempFromAgree(80), 20);
+  assert.equal(tempFromAgree(7), 93);
+  assert.equal(agreeFromTemp(20), 80);
+  for (let p = 0; p <= 100; p += 7) assert.equal(agreeFromTemp(tempFromAgree(p)), p, 'round-trips');
+  assert.equal(tempFromAgree(-5), 100); assert.equal(agreeFromTemp(140), 0);
+  assert.deepEqual([5, 20, 40, 60, 80, 95].map(tempWord), ['Ice cold', 'Cool', 'Lukewarm', 'Warm', 'Hot', 'Burning']);
+  assert.equal(guessVerdict(3), 'Dead on.');
+  assert.equal(guessVerdict(40), 'The room surprised you.');
+  assert.match(predictionVerdict(72, 70), /read the room/);
+  assert.match(predictionVerdict(30, 80), /Hotter/);
+  assert.match(predictionVerdict(80, 30), /Cooler/);
+});
+
+test('one-shot run record serializes slim and rejects junk', () => {
+  const take = { id: 'u1', text: 'A take', x: 0.1, y: -0.2, heatPercentile: 61.5, embedding512: 'secret' };
+  const rec = serializeRun({ take, prediction: 72, neighbors: [{ id: 's1', text: 'n', x: 0, y: 0, heatPercentile: 10, agreePct: 42 }], steps: [{ kind: 'warmup', vote: 'agree', x: 0, y: 0, take }] });
+  assert.equal(rec.v, 1); assert.equal(rec.prediction, 72);
+  assert.ok(!('embedding512' in rec.take));
+  assert.equal(rec.neighbors[0].agreePct, 42);
+  assert.deepEqual(parseRun(JSON.stringify(rec)).take, rec.take);
+  assert.equal(parseRun('not json'), null);
+  assert.equal(parseRun(JSON.stringify({ v: 2, take: { id: 'x', x: 0 } })), null);
+  assert.equal(parseRun(null), null);
+});
+
+test('place() stores the prediction + neighbours; getTake() returns live votes and neighbours', async () => {
+  assert.equal((await place({ text: 'Breakfast for dinner beats dinner for dinner.', prediction: 140 })).body.error, 'bad_prediction');
+  assert.equal((await place({ text: 'Breakfast for dinner beats dinner for dinner.', prediction: 'hot' })).status, 400);
+  const r = await place({ text: 'Breakfast for dinner beats dinner for dinner.', prediction: 64 });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.take.votes, 0);
+  assert.ok(r.body.neighbors.length >= 3);
+  for (const n of r.body.neighbors) assert.ok(Number.isFinite(n.agreePct) || n.agreePct === null);
+  const id = r.body.take.id;
+  const g = await getTake(id);
+  assert.equal(g.status, 200);
+  assert.equal(g.body.take.prediction, 64);
+  assert.equal(g.body.take.votes, 0);
+  assert.equal(g.body.neighbors.length, 3);
+  assert.ok(!('embedding512' in g.body.take));
+  await vote({ takeId: id, vote: 'agree' });
+  const g2 = await getTake(id);
+  assert.equal(g2.body.take.votes, 1);
+  assert.equal(g2.body.take.agreeCount, 1);
+  assert.equal((await getTake('nope_missing')).status, 404);
+  assert.equal((await getTake('../etc/passwd')).status, 400);
+  assert.equal((await getTake('s001')).status, 200, 'seeds resolve too');
 });

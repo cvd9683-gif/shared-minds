@@ -92,3 +92,26 @@ test('GET /api/warmup recirculates submitted takes (and excludes your own)', asy
   assert.equal(v.status, 200);
   assert.equal(v.body.agreeCount, 1, 'visitor takes collect live votes');
 });
+
+test('GET /api/takes/[id] returns a take with live votes + neighbours, 404s unknown and 400s malformed ids', async () => {
+  const bad = await post('/api/place', { text: 'Soup is a perfectly good breakfast.', prediction: 101 });
+  assert.equal(bad.status, 400); assert.equal(bad.body.error, 'bad_prediction');
+  const r = await post('/api/place', { text: 'Soup is a perfectly good breakfast.', prediction: 55 });
+  assert.equal(r.status, 200);
+  const id = r.body.take.id;
+  const g = await get(`/api/takes/${id}`);
+  assert.equal(g.status, 200);
+  assert.equal(g.body.take.id, id);
+  assert.equal(g.body.take.prediction, 55);
+  assert.equal(g.body.take.votes, 0);
+  assert.equal(g.body.neighbors.length, 3);
+  for (const n of g.body.neighbors) for (const k of ['id', 'text', 'x', 'y', 'agreePct']) assert.ok(k in n, `neighbour has ${k}`);
+  assert.ok(!JSON.stringify(g.body).includes('embedding512'));
+  await post('/api/vote', { takeId: id, vote: 'disagree' });
+  const g2 = await get(`/api/takes/${id}`);
+  assert.equal(g2.body.take.votes, 1);
+  assert.equal(g2.body.take.disagreeCount, 1);
+  assert.equal((await get('/api/takes/s001')).status, 200);
+  assert.equal((await get('/api/takes/zz_not_here')).status, 404);
+  assert.equal((await get('/api/takes/' + encodeURIComponent('bad id!'))).status, 400);
+});

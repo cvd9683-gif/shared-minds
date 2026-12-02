@@ -3,7 +3,11 @@
 // - Dots: a world-anchored lattice with level-of-detail, three dot scales (coarse grey,
 //   medium purple, fine ice/ochre/orange/red) like a halftone print. Cached in an
 //   offscreen layer and re-rendered only when the view changes.
-// - Overlay (every frame): take nodes, target rings, focus box, white path trace, hover pixels.
+// - Ambient (while the camera is still): dots under a slowly drifting, world-anchored heat-wave
+//   mask are redrawn swollen and one tint brighter, so the print breathes and shimmers like a
+//   live thermal camera while the base layer stays cached (crisp vector dots, no blur).
+// - Overlay (every frame): take nodes, target rings, focus box, white path trace, hover pixels
+//   tinted by the real field temperature under the cursor, landing target box.
 import { BG, TIERS, HOT_TINT, tierIndex, heatColor } from './palette.js';
 import { layoutLabels, leaderSegment } from './labels.js';
 
@@ -15,6 +19,8 @@ const MONO = '10px "IBM Plex Mono", "JetBrains Mono", ui-monospace, Menlo, monos
 const MONO_S = '9px "IBM Plex Mono", "JetBrains Mono", ui-monospace, Menlo, monospace';
 const SANS_CAPS = '500 9px "Helvetica Neue", Helvetica, Inter, Arial, sans-serif';
 const SANS_CAPS_B = '600 10px "Helvetica Neue", Helvetica, Inter, Arial, sans-serif';
+const MASK_PX = 14;      // ambient mask cell (css px)
+const SWELL = [1.14, 1.16, 1.4, 1.4, 1.38, 1.36]; // ambient dot swell per tier
 
 function hash2(i, j, k = 0) {
   let h = (i * 374761393 + j * 668265263 + k * 2147483647) | 0;
@@ -40,6 +46,14 @@ export class ThermalMap {
     this.ctx = canvas.getContext('2d');
     this.layer = document.createElement('canvas');
     this.lctx = this.layer.getContext('2d');
+    this.ambient = !(typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+    this.ambientLevel = 0;
+    this.ambQ = 1;          // adaptive ambient density (drops on slow renderers to hold 60 fps)
+    this.ambC = document.createElement('canvas');
+    this.actx = this.ambC.getContext('2d');
+    this.cursorHeat = null;
+    this.landing = null;
+    this.pathSeg = 820; this.pathHold = 260;
     this.opts = opts;
     this.view = { cx: 0, cy: 0, zoom: 1 };
     this.layerView = null;
@@ -94,6 +108,9 @@ export class ThermalMap {
     this.canvas.width = Math.round(this.w * this.dpr);
     this.canvas.height = Math.round(this.h * this.dpr);
     this.layer.width = this.canvas.width; this.layer.height = this.canvas.height;
+    this.ambC.width = this.canvas.width; this.ambC.height = this.canvas.height;
+    this.mW = Math.ceil(this.w / MASK_PX) + 1; this.mH = Math.ceil(this.h / MASK_PX) + 1;
+    this.maskA = new Float32Array(this.mW * this.mH);
     this.layerView = null;
   }
 
@@ -215,7 +232,11 @@ export class ThermalMap {
     const tierAt = (gi, gj) => T[(gj - j0) * ni + (gi - i0)];
     const paths = TIERS.map(() => new Path2D());
     const ox = this.w / 2 - v.cx * s, oy = this.h / 2 - v.cy * s;
-    const dot = (k, cx, cy, r) => { paths[k].moveTo(cx + r, cy); paths[k].arc(cx, cy, r, 0, Math.PI * 2); };
+    const DX = [], DY = [], DR = [], DK = [];
+    const dot = (k, cx, cy, r) => {
+      paths[k].moveTo(cx + r, cy); paths[k].arc(cx, cy, r, 0, Math.PI * 2);
+      DX.push(cx); DY.push(cy); DR.push(r); DK.push(k);
+    };
     for (let gj = j0; gj <= j1; gj++) {
       for (let gi = i0; gi <= i1; gi++) {
         const a4i = gi - mod(gi, 4), a4j = gj - mod(gj, 4);
@@ -237,6 +258,8 @@ export class ThermalMap {
       }
     }
     TIERS.forEach((tier, k) => { ctx.fillStyle = tier.color; ctx.fill(paths[k]); });
+    this.dots = { x: Float32Array.from(DX), y: Float32Array.from(DY), r: Float32Array.from(DR), k: Uint8Array.from(DK), n: DX.length };
+    this.ambPaths = null;
     this.layerView = v;
     this.layerPad = pad;
     this.layerF = f;
@@ -297,10 +320,22 @@ export class ThermalMap {
   setFocus(take, leader) { this.focus = take ? { take, since: performance.now() } : null; this.leader = leader || null; }
   setLeader(leader) { this.leader = leader; }
   setOwn(take) { this.own = take; }
+  // Step 3 landing reveal: ENTRAR EN CALOR target box on the visitor's take + nearest takes.
+  setLanding(take, neighbors = []) { this.landing = take ? { take, neighbors, since: performance.now() } : null; }
+  setAmbient(on) { this.ambient = on; }
+  // temperature (0..1) of the real thermal field at a world point; null in empty space
+  heatAt(x, y) {
+    const f = this.layerF || this._lod(this.view.zoom);
+    const t = this.temp(x, y, Math.round(x / f), Math.round(y / f));
+    if (t >= 0) return t;
+    const s = this._sample(x, y);
+    return s && s[0] > 0.04 ? clamp(s[1], 0, 1) : null;
+  }
   setPath(steps) { this.path = steps; this.pathDone = !steps; }
-  playPath(onDone) {
+  playPath(onDone, { fast = false } = {}) {
     if (!this.path) return;
-    this.pathStart = performance.now() + 500;
+    this.pathSeg = fast ? 380 : 820; this.pathHold = fast ? 90 : 260;
+    this.pathStart = performance.now() + (fast ? 650 : 500);
     this.pathDone = false;
     this.onPathDone = onDone;
   }
@@ -391,7 +426,7 @@ export class ThermalMap {
       this.hover = t;
       this.opts.onHover?.(t ? this._hoverInfo(t) : null);
     } else if (t) this.opts.onHover?.(this._hoverInfo(t));
-    if (this.opts.onPointerWorld) { const [wx, wy] = this.s2w(sx, sy); this.opts.onPointerWorld(wx, wy, this.view.zoom); }
+    if (this.opts.onPointerWorld) { const [wx, wy] = this.s2w(sx, sy); this.opts.onPointerWorld(wx, wy, this.view.zoom, this.heatAt(wx, wy)); }
   }
 
   _hoverInfo(t) { const [x, y] = this.w2s(t.x, t.y); return { take: t, sx: x, sy: y }; }
@@ -435,21 +470,103 @@ export class ThermalMap {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = BG;
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    const t = (now - this.t0) / 1000;
+    // Ambient breathing runs while the camera is still (dot set rebuilt + rasterised at ~20 Hz into
+    // a cached canvas, blitted every frame, density adapts to the renderer); it drops out
+    // instantly while panning/zooming so interaction stays at full frame rate.
+    const still = !this.flight && this.pointers.size === 0 && now - (this.lastViewChange || 0) > 140;
     ctx.imageSmoothingEnabled = k !== 1;
     ctx.setTransform(k, 0, 0, k, ax * dpr, ay * dpr);
     ctx.drawImage(this.layer, 0, 0);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const t = (now - this.t0) / 1000;
+    // adaptive quality: frame interval EMA steers how many dots take part in the shimmer
+    const dt = this._lastNow ? now - this._lastNow : 16.7;
+    this._lastNow = now;
+    this._dtEma = this._dtEma == null ? dt : this._dtEma * 0.9 + dt * 0.1;
+    if (!this.ambient || !still) { this.ambientAlpha = 0; this._ambReady = false; }
+    else {
+      if (this.ambientAlpha > 0.5) {
+        if (this._dtEma > 19) this.ambQ = Math.max(0.12, this.ambQ * 0.94);
+        else if (this._dtEma < 17.6) this.ambQ = Math.min(1, this.ambQ * 1.01);
+      }
+      this._af = (this._af || 0) + 1;
+      if (!this._ambReady || this._af % 3 === 0 || needs) { this._buildAmbient(t, k, ax, ay); this._renderAmbient(); this._ambReady = true; }
+      this.ambientAlpha = Math.min(1, (this.ambientAlpha || 0) + 0.05);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = this.ambientAlpha;
+      ctx.drawImage(this.ambC, 0, 0);
+      ctx.globalAlpha = 1;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
     this._drawSparks(ctx, t);
     this._drawNodes(ctx);
     this._drawRings(ctx, t);
     if (this.pointer && this.pointers.size === 0) this._drawHoverPixels(ctx, t);
     this._drawFocus(ctx, now);
     this._drawPath(ctx, now);
+    this._drawLanding(ctx, now);
     this._drawOwn(ctx, t);
     this._drawHoverBox(ctx);
     if (this.hover && this.opts.onHover && (this.flight || changed)) this.opts.onHover(this._hoverInfo(this.hover));
   };
+
+  // Heat-wave mask in world space (slow fractal drift + rising shimmer bands + breathing),
+  // sampled on a coarse screen grid. Dots under the mask are redrawn swollen and one tint
+  // brighter, so each halftone dot breathes individually — crisp vector dots, no blur.
+  _buildAmbient(t, k, ax, ay) {
+    const W = this.mW, H = this.mH, A = this.maskA;
+    const v = this.view, sc0 = this.baseScale * v.zoom, hw = this.w / 2, hh = this.h / 2;
+    const breathe = 0.5 + 0.5 * Math.sin(t * 0.85);
+    let sum = 0;
+    for (let j = 0; j < H; j++) {
+      const wy = ((j + 0.5) * MASK_PX - hh) / sc0 + v.cy;
+      for (let i = 0; i < W; i++) {
+        const wx = ((i + 0.5) * MASK_PX - hw) / sc0 + v.cx;
+        const n = 0.62 * vnoise(wx * 1.7 + t * 0.06, wy * 1.7 - t * 0.045, 21) + 0.38 * vnoise(wx * 4.3 - t * 0.1, wy * 4.3 + t * 0.08, 22);
+        const band = 0.5 + 0.5 * Math.sin(wy * 13 + n * 7 - t * 1.25);
+        const blob = smooth(clamp((n - 0.4) / 0.36, 0, 1));
+        const a = blob * (0.3 + 0.7 * band) * (0.82 + 0.18 * breathe);
+        A[j * W + i] = a;
+        sum += a;
+      }
+    }
+    this.ambientLevel = sum / (W * H);
+    const D = this.dots;
+    if (!D) return;
+    const paths = this.ambPaths = Array.from({ length: TIERS.length * 3 }, () => new Path2D());
+    const pad = this.layerPad, X = D.x, Y = D.y, R = D.r, K = D.k, n = D.n;
+    let count = 0;
+    for (let q = 0; q < n; q++) {
+      const sx = k * (X[q] + pad) + ax, sy = k * (Y[q] + pad) + ay;
+      if (sx < -4 || sy < -4 || sx > this.w + 4 || sy > this.h + 4) continue;
+      const a = A[Math.min(H - 1, Math.max(0, (sy / MASK_PX) | 0)) * W + Math.min(W - 1, Math.max(0, (sx / MASK_PX) | 0))];
+      if (a < 0.18) continue;
+      if (this.ambQ < 1 && hash2(q, 0, 77) > this.ambQ + (a - 0.18) * 0.6) continue; // stable subset
+      const tier = K[q];
+      const b = a > 0.62 ? 2 : a > 0.4 ? 1 : 0;
+      const rr = R[q] * k * (1 + (SWELL[tier] - 1) * (0.45 + a * 0.75));
+      const path = paths[tier * 3 + b];
+      path.moveTo(sx + rr, sy); path.arc(sx, sy, rr, 0, Math.PI * 2);
+      count++;
+    }
+    this.ambientDots = count;
+  }
+
+  _renderAmbient() {
+    const c = this.actx, dpr = this.dpr;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, this.ambC.width, this.ambC.height);
+    if (!this.ambPaths) return;
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    for (let tier = 0; tier < TIERS.length; tier++) {
+      c.fillStyle = HOT_TINT[tier];
+      for (let b = 0; b < 3; b++) {
+        c.globalAlpha = 0.38 + b * 0.27;
+        c.fill(this.ambPaths[tier * 3 + b]);
+      }
+    }
+    c.globalAlpha = 1;
+  }
 
   _drawSparks(ctx, t) {
     if (!this.sparks) return;
@@ -520,6 +637,14 @@ export class ThermalMap {
     const [wx1, wy1] = this.s2w(p.x + R, p.y + R);
     const frame = Math.floor(t * 9);
     const cell = Math.ceil(fpx);
+    // the real field temperature at the cursor's exact map coordinate drives the glow colour
+    const [pwx, pwy] = this.s2w(p.x, p.y);
+    const under = this.heatAt(pwx, pwy);
+    const target = under == null ? 0.1 : under;
+    this.cursorHeat = this.cursorHeat == null ? target : this.cursorHeat + (target - this.cursorHeat) * 0.35;
+    const ch = this.cursorHeat;
+    this.cursorTier = tierIndex(ch);
+    this.cursorColor = HOT_TINT[this.cursorTier];
     const sz = Math.max(2, cell - 1);
     let ci = null, cj = null, cd = Infinity;
     for (let j = Math.floor(wy0 / f); j <= Math.ceil(wy1 / f); j++) {
@@ -535,14 +660,16 @@ export class ThermalMap {
         const temp = this.temp(i * f, j * f, i, j);
         if (temp < 0 && q > edge * 0.6) continue;
         const wave = 0.5 + 0.5 * Math.sin(d * 0.075 - t * 4);
-        const base = temp < 0 ? 0.12 : temp;
-        const ti = clamp(tierIndex(base + (0.12 + edge * wave * 0.4)), 0, HOT_TINT.length - 1);
+        // mostly the cursor's own temperature, lightly textured by each cell's local temperature
+        const local = temp < 0 ? ch : temp;
+        const base = ch * 0.72 + local * 0.28 + (wave - 0.5) * 0.05 * edge;
+        const ti = clamp(tierIndex(base), 0, HOT_TINT.length - 1);
         const x0 = Math.round(x - cell / 2), y0 = Math.round(y - cell / 2);
         ctx.globalAlpha = 1;
         ctx.fillStyle = BG;
         ctx.fillRect(x0, y0, cell, cell);
         ctx.globalAlpha = edge < 0.3 ? 0.55 + edge * 1.5 : 1;
-        ctx.fillStyle = q < 0.025 * edge ? '#ffffff' : HOT_TINT[ti];
+        ctx.fillStyle = q < 0.025 * edge ? '#ffffff' : edge > 0.5 * (0.6 + wave * 0.4) ? HOT_TINT[ti] : TIERS[ti].color;
         ctx.fillRect(x0, y0, sz, sz);
       }
     }
@@ -618,7 +745,9 @@ export class ThermalMap {
       this._line(ctx, lx, ly, ex, ey, 0.9 * k);
       ctx.font = MONO_S;
       const mx = (lx + ex) / 2, my = (ly + ey) / 2;
-      this._text(ctx, ((tk.h ?? 0.5) * 100).toFixed(4), mx + 6, my - 7, 0.9 * k);
+      // keep the heat tag fully off the leader: above-right of a descending line, below-right of an ascending one
+      const desc = (ey - ly) * (ex - lx) >= 0;
+      this._text(ctx, ((tk.h ?? 0.5) * 100).toFixed(4), mx + 9, desc ? my - 8 : my + 14, 0.9 * k);
     }
   }
 
@@ -631,7 +760,7 @@ export class ThermalMap {
   _drawPath(ctx, now) {
     const steps = this.path;
     if (!steps || steps.length < 2) { this.labelRects = []; return; }
-    const SEG = 820, HOLD = 260;
+    const SEG = this.pathSeg, HOLD = this.pathHold;
     const elapsed = now - this.pathStart;
     if (elapsed < 0) return;
     const per = SEG + HOLD;
@@ -728,6 +857,63 @@ export class ThermalMap {
     if (P.l1) { ctx.font = P.kind === 'own' ? SANS_CAPS_B : SANS_CAPS; ctx.letterSpacing = '1.5px'; ctx.fillText(P.l1, r.x + 4, y + 9); ctx.letterSpacing = '0px'; y += 12; }
     if (P.l2) { ctx.font = P.kind === 'mid' ? MONO_S : MONO; ctx.globalAlpha = a * (P.l1 ? 0.82 : 1); ctx.fillText(P.l2, r.x + 4, y + 9); }
     ctx.globalAlpha = 1;
+  }
+
+  _drawLanding(ctx, now) {
+    const L = this.landing;
+    if (!L) { this.landingRects = []; return; }
+    const tk = L.take;
+    const [x, y] = this.w2s(tk.x, tk.y);
+    const k = ease(clamp((now - L.since - 700) / 900, 0, 1));
+    if (k <= 0) return;
+    const half = Math.round(36 + (1 - k) * 60);
+    const boxes = [{ x: x - half, y: y - half, w: half * 2, h: half * 2 }];
+    const labels = [];
+    // neighbours: small boxes + dashed tethers, labelled with their real crowd agree %
+    L.neighbors.slice(0, 3).forEach((n, i) => {
+      const nt = this.byId?.get(n.id) || n;
+      const [nx, ny] = this.w2s(nt.x, nt.y);
+      const a = clamp(k * 1.4 - 0.25 - i * 0.12, 0, 1);
+      if (a <= 0) return;
+      const inside = Math.abs(nx - x) < half + 6 && Math.abs(ny - y) < half + 6;
+      if (!inside) {
+        this._line(ctx, x, y, nx, ny, 0.45 * a, [2, 3]);
+        this._box(ctx, nx, ny, 9, { alpha: a, ticks: false });
+        boxes.push({ x: nx - 10, y: ny - 10, w: 20, h: 20 });
+      } else { ctx.globalAlpha = a; ctx.fillStyle = '#fff'; ctx.fillRect(Math.round(nx) - 2, Math.round(ny) - 2, 4, 4); ctx.globalAlpha = 1; }
+      const pct = n.agreePct == null ? '—' : `${Math.round(n.agreePct)}% AGREE`;
+      labels.push({ id: `n${i}`, kind: 'vote', l1: `${String(i + 1).padStart(2, '0')}  NEAR`, l2: pct, anchor: { x: nx - 9, y: ny - 9, w: 18, h: 18 }, alpha: a, optional: true });
+    });
+    // crosshair hairlines out from the target box
+    ctx.globalAlpha = 0.35 * k; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1; ctx.setLineDash([1, 3]);
+    const xr = Math.round(x) + 0.5, yr = Math.round(y) + 0.5, reach = 150;
+    ctx.beginPath();
+    ctx.moveTo(xr, y - half - 8); ctx.lineTo(xr, y - half - reach);
+    ctx.moveTo(xr, y + half + 8); ctx.lineTo(xr, y + half + reach);
+    ctx.moveTo(x - half - 8, yr); ctx.lineTo(x - half - reach, yr);
+    ctx.moveTo(x + half + 8, yr); ctx.lineTo(x + half + reach, yr);
+    ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+    this._box(ctx, x, y, half, { alpha: k });
+    // inner corner brackets
+    ctx.globalAlpha = k; ctx.strokeStyle = '#fff';
+    const c = 7, ix = Math.round(x - half * 0.45) + 0.5, iy = Math.round(y - half * 0.45) + 0.5, iw = Math.round(half * 0.9);
+    ctx.beginPath();
+    ctx.moveTo(ix, iy + c); ctx.lineTo(ix, iy); ctx.lineTo(ix + c, iy);
+    ctx.moveTo(ix + iw - c, iy); ctx.lineTo(ix + iw, iy); ctx.lineTo(ix + iw, iy + c);
+    ctx.moveTo(ix + iw, iy + iw - c); ctx.lineTo(ix + iw, iy + iw); ctx.lineTo(ix + iw - c, iy + iw);
+    ctx.moveTo(ix + c, iy + iw); ctx.lineTo(ix, iy + iw); ctx.lineTo(ix, iy + iw - c);
+    ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.fillRect(Math.round(x) - 1, Math.round(y) - 1, 3, 3);
+    ctx.globalAlpha = 1;
+    labels.unshift({ id: 'own', kind: 'own', l1: `YOUR TAKE  ${(tk.heatPercentile ?? 50).toFixed(1)}°`, l2: `X ${fmtCoord(tk.x)}  Y ${fmtCoord(tk.y)}`, anchor: boxes[0], alpha: k, rings: [0, 12, 26, 44, 66, 92] });
+    for (const lb of labels) this._measureLabel(ctx, lb);
+    const placed = layoutLabels(labels, {
+      obstacles: boxes.map((b) => ({ x: b.x - 3, y: b.y - 3, w: b.w + 6, h: b.h + 6 })),
+      avoid: this._avoidRects(now),
+      bounds: { x: 6, y: 6, w: this.w - 12, h: this.h - 12 }
+    });
+    for (const P of placed) this._drawLabel(ctx, P);
+    this.landingRects = placed.map((p) => ({ id: p.id, ...p.rect, forced: p.forced }));
   }
 
   _drawOwn(ctx, t) {
