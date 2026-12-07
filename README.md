@@ -80,3 +80,13 @@ see its number among all 10<sup>7,398</sup> possible pictures, and the prompt an
 **[Look closer](https://shared-minds-two.vercel.app/week-6-every-image/)**
 · [Source and write-up](week-6-every-image/)
 · Earlier sketch: [Eyes Closed](https://shared-minds-two.vercel.app/week-6-eyes-closed/)
+
+---
+
+## Final Project — Temp Check
+
+Drop a hot take anonymously and watch where it lands on a living thermal map: cold where
+everyone agrees, hot where an opinion is rare. Next.js app in
+[`final-temp-check/`](final-temp-check/); see its README and `AGENTS.md` to run and build it.
+Needs `OPENAI_API_KEY` and `FIREBASE_DATABASE_URL` in `.env.local` for the full version (it runs
+in a fallback mode without them).
