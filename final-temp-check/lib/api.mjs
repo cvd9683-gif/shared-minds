@@ -9,6 +9,7 @@ import { store, storageStatus, firebaseConfigured } from './store.mjs';
 import { getRuntimeUserTestTakes } from './usertest.mjs';
 import { curateWarmup } from './warmup.mjs';
 import { TOPICS } from './standout.mjs';
+import { nextAllowedAt } from './anon.mjs';
 
 export const MAX_LEN = 140;
 export const MIN_LEN = 6;
@@ -144,7 +145,13 @@ export function cleanText(text) {
   return String(text ?? '').replace(/\s+/g, ' ').trim();
 }
 
-export async function place(body, { persist = true } = {}) {
+export async function place(body, { persist = true, anon = null, now = Date.now() } = {}) {
+  // one take per person per rolling 24 hours (tracked by the anonymous cookie)
+  if (anon) {
+    const st = await store.getState();
+    const nextAt = nextAllowedAt(st.takes.filter((t) => t.anon === anon), now);
+    if (nextAt) return { status: 429, body: { error: 'daily_limit', nextAt, message: 'One take a day. Your next one unlocks soon.' } };
+  }
   const text = cleanText(body?.text);
   if (!text) return { status: 400, body: { error: 'empty', message: 'Write a take first.' } };
   if (text.length < MIN_LEN) return { status: 400, body: { error: 'too_short', message: 'A little longer — give it a full thought.' } };
@@ -188,7 +195,8 @@ export async function place(body, { persist = true } = {}) {
     x: Number(p.x.toFixed(6)), y: Number(p.y.toFixed(6)),
     heatPercentile: Number(p.heatPercentile.toFixed(2)),
     rarity: Number(p.rarity.toFixed(6)),
-    createdAt: Date.now(),
+    createdAt: now,
+    anon: anon || null,
     embeddingSource: space.source,
     prediction,
     topic: Object.hasOwn(TOPICS, body?.topic) ? body.topic : null,
@@ -201,7 +209,7 @@ export async function place(body, { persist = true } = {}) {
   return {
     status: 200,
     body: {
-      take: { ...take, neighbors: undefined, kind: 'user', agreeCount: 0, disagreeCount: 0, agreePct: null, votes: 0 },
+      take: { ...take, neighbors: undefined, anon: undefined, kind: 'user', agreeCount: 0, disagreeCount: 0, agreePct: null, votes: 0 },
       neighbors: p.neighbors.map((n) => {
         const sd = seeds[n.index];
         const c = withCounts({ id: sd.id, agreeCount: sd.agreeCount, disagreeCount: sd.disagreeCount }, counts);
@@ -211,4 +219,19 @@ export async function place(body, { persist = true } = {}) {
       mode: { moderation: moderation.mode, embedding: plan.mode, storage: storageStatus().mode }
     }
   };
+}
+
+// "My Takes": the takes this anonymous cookie wrote (plus ids this browser remembers from
+// before the cookie existed), newest first, with live counts and when the next take unlocks.
+export async function mine({ anon = null, ids = [], now = Date.now() } = {}) {
+  const g = await gather();
+  const idSet = new Set(ids.filter((i) => /^u[0-9a-f]{12}$/.test(i)));
+  const raw = g.rawTakes.filter((t) => (anon && t.anon === anon) || idSet.has(t.id));
+  const byId = new Map(g.visitors.map((t) => [t.id, t]));
+  const takes = raw.map((r) => {
+    const t = byId.get(r.id);
+    return { ...pub(t), topic: t.topic || null, createdAt: r.createdAt, prediction: r.prediction ?? null, votes: t.agreeCount + t.disagreeCount, kind: 'user' };
+  }).sort((a, b) => b.createdAt - a.createdAt);
+  const nextAt = nextAllowedAt(raw.filter((t) => anon && t.anon === anon), now);
+  return { status: 200, body: { takes, nextAt, canAdd: !nextAt } };
 }

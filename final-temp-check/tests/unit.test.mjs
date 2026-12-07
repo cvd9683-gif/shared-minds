@@ -380,3 +380,25 @@ test('prediction line and nearby count', () => {
   const takes = [{ id: 'a', x: 0, y: 0 }, { id: 'b', x: 0.05, y: 0 }, { id: 'c', x: 0.5, y: 0 }];
   assert.equal(nearbyCount(takes[0], takes), 1);
 });
+
+// ---------- My Takes + one take a day ----------
+import { mine } from '../lib/api.mjs';
+import { nextAllowedAt, DAY_MS } from '../lib/anon.mjs';
+
+test('one take per anonymous cookie per 24 hours, and My Takes lists them', async () => {
+  const anon = 'a'.repeat(24), now = Date.now();
+  const first = await place({ text: 'Cereal is a soup if you think about it.' }, { anon, now });
+  assert.equal(first.status, 200);
+  assert.equal(first.body.take.anon, undefined, 'the cookie id is never sent back');
+  const again = await place({ text: 'Another take the same day.' }, { anon, now: now + 1000 });
+  assert.equal(again.status, 429);
+  assert.equal(again.body.nextAt, now + DAY_MS);
+  const later = await place({ text: 'A take the next day is fine.' }, { anon, now: now + DAY_MS + 1 });
+  assert.equal(later.status, 200);
+  const m = await mine({ anon, now: now + DAY_MS + 2 });
+  assert.equal(m.body.takes.length, 2);
+  assert.equal(m.body.takes[0].id, later.body.take.id, 'newest first');
+  assert.equal(m.body.canAdd, false);
+  assert.equal((await mine({ anon: 'b'.repeat(24) })).body.takes.length, 0, 'other people see nothing');
+  assert.equal(nextAllowedAt([]), null);
+});

@@ -121,7 +121,7 @@ export class ThermalMap {
     this.takes = takes.map((t) => ({ ...t, h: clamp(standOut(t) / 100, 0, 1), a: t.agreePct == null ? null : t.agreePct / 100 }));
     this.byId = new Map(this.takes.map((t) => [t.id, t]));
     this._buildTopics();
-    this.hottest = [...this.takes].filter((t) => t.kind !== 'user').sort((a, b) => b.h - a.h).slice(0, 5);
+    this.hottest = [...this.takes].filter((t) => !t.mine).sort((a, b) => b.h - a.h).slice(0, 5);
     this._buildField();
     this._buildSparks();
     this.layerView = null;
@@ -614,7 +614,7 @@ export class ThermalMap {
     if (vis < 1) {
       ctx.lineWidth = 1;
       for (const tk of this.takes) {
-        if (tk.kind === 'user') continue;
+        if (tk.mine) continue;
         const [x, y] = this.w2s(tk.x, tk.y);
         if (x < -8 || y < -8 || x > this.w + 8 || y > this.h + 8) continue;
         ctx.globalAlpha = (1 - vis) * (0.35 + tk.h * 0.5);
@@ -626,19 +626,19 @@ export class ThermalMap {
       ctx.globalAlpha = 1;
     }
     for (const tk of this.takes) {
-      if (vis <= 0 && tk.kind !== 'user') continue;
+      if (vis <= 0 && !tk.mine) continue;
       const [x, y] = this.w2s(tk.x, tk.y);
       if (x < -8 || y < -8 || x > this.w + 8 || y > this.h + 8) continue;
       const a = tk.a == null ? 0.5 : tk.a;
-      const r = (1.1 + a * 2.6) * clamp(0.75 + z * 0.22, 0.85, 1.6);
+      const r = tk.mine ? 4 : (1.1 + a * 2.6) * clamp(0.75 + z * 0.22, 0.85, 1.6);
       ctx.beginPath();
       ctx.arc(x, y, r + 1, 0, Math.PI * 2);
       ctx.fillStyle = BG;
-      ctx.globalAlpha = tk.kind === 'user' ? 1 : vis;
+      ctx.globalAlpha = tk.mine ? 1 : vis;
       ctx.fill();
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fillStyle = tk.kind === 'user' ? ACCENT : heatColor(tk.h);
+      ctx.fillStyle = tk.mine ? ACCENT : heatColor(tk.h);
       ctx.fill();
     }
     ctx.globalAlpha = 1;
@@ -943,7 +943,7 @@ export class ThermalMap {
     ctx.stroke();
     ctx.fillStyle = ACCENT; ctx.beginPath(); ctx.arc(x, y, 3.5, 0, Math.PI * 2); ctx.fill();
     ctx.globalAlpha = 1;
-    labels.unshift({ id: 'own', kind: 'own', l1: `${tk.kind === 'user' || this.mode === 'landed' ? 'YOUR TAKE' : 'THIS TAKE'}  ·  ${tierFor(standOut(tk), { own: true }).short}`, l2: `X ${fmtCoord(tk.x)}  Y ${fmtCoord(tk.y)}`, anchor: boxes[0], alpha: k, rings: [0, 12, 26, 44, 66, 92] });
+    labels.unshift({ id: 'own', kind: 'own', l1: `${tk.mine ? 'YOUR TAKE' : 'THIS TAKE'}  ·  ${tierFor(standOut(tk), { own: true }).short}`, l2: `X ${fmtCoord(tk.x)}  Y ${fmtCoord(tk.y)}`, anchor: boxes[0], alpha: k, rings: [0, 12, 26, 44, 66, 92] });
     for (const lb of labels) this._measureLabel(ctx, lb);
     const placed = layoutLabels(labels, {
       obstacles: boxes.map((b) => ({ x: b.x - 3, y: b.y - 3, w: b.w + 6, h: b.h + 6 })),
@@ -977,7 +977,7 @@ export class ThermalMap {
     ctx.globalAlpha = 0.5 * k; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1;
     if (this.pointer) { ctx.beginPath(); ctx.moveTo(this.pointer.x, this.pointer.y); ctx.lineTo(this.snap.x, this.snap.y); ctx.stroke(); }
     ctx.globalAlpha = 1;
-    ctx.fillStyle = tk.kind === 'user' ? ACCENT : '#fff';
+    ctx.fillStyle = tk.mine ? ACCENT : '#fff';
     ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fill();
     this._box(ctx, this.snap.x, this.snap.y, 8 + 5 * k, { label: tierFor(tk.h * 100).short, alpha: 0.4 + 0.6 * k });
   }

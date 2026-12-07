@@ -11,7 +11,14 @@ const MAX_LEN = 140;
 const isMobile = () => typeof window !== 'undefined' && window.innerWidth < 760;
 
 function readRun() { try { return parseRun(localStorage.getItem(RUN_KEY)); } catch { return null; } }
-const myIds = () => { try { return JSON.parse(localStorage.getItem('tc-mine') || '[]'); } catch { return []; } };
+const readList = (k) => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch { return []; } };
+const myIds = () => readList('tc-mine');
+const votedIds = () => readList('tc-voted');
+function fmtWait(at) {
+  const total = Math.ceil(Math.max(0, at - Date.now()) / 6e4);
+  const h = Math.floor(total / 60), m = total % 60;
+  return h ? `${h}h ${m}m` : `${m}m`;
+}
 
 // Counts up to a number once, in step with the flock filling in.
 function useCountUp(target, ms = 900, delay = 0) {
@@ -110,11 +117,33 @@ export default function TempCheck() {
   const [starting, setStarting] = useState(false);
   const [copied, setCopied] = useState(false);
   const [origin, setOrigin] = useState('');
+  const [mine, setMine] = useState(null);       // { takes, canAdd, nextAt } for this anonymous cookie
+  const [newBy, setNewBy] = useState({});       // new votes per take since the last visit
+  const [, setTick] = useState(0);
 
   const warmup = warmSeq || data?.warmup || [];
   const dataReady = Boolean(data);
   const current = warmup[idx];
-  const owner = Boolean(run && focusId && run.take.id === focusId);
+  const mineIds = useMemo(() => new Set((mine?.takes || []).map((t) => t.id)), [mine]);
+  const owner = Boolean(focusId && (mineIds.has(focusId) || run?.take.id === focusId));
+  const canAdd = mine ? mine.canAdd : true;
+
+  // My Takes for this browser, plus how many votes arrived since the last look
+  const loadMine = useCallback(async () => {
+    try {
+      const r = await fetch(`/api/mine?ids=${encodeURIComponent(myIds().join(','))}`, { cache: 'no-store' });
+      const j = await r.json();
+      if (!r.ok) throw new Error();
+      let seen = {};
+      try { seen = JSON.parse(localStorage.getItem('tc-seen') || '{}'); } catch {}
+      const fresh = {};
+      for (const t of j.takes) if (seen[t.id] != null && t.votes > seen[t.id]) fresh[t.id] = t.votes - seen[t.id];
+      setNewBy(fresh);
+      try { localStorage.setItem('tc-seen', JSON.stringify(Object.fromEntries(j.takes.map((t) => [t.id, t.votes])))); } catch {}
+      setMine(j);
+      return j;
+    } catch { return null; }
+  }, []);
 
   // ---- boot: ?reset=1, ?take=<id>, returning visitor ----
   useEffect(() => {
@@ -122,8 +151,9 @@ export default function TempCheck() {
     setBlind(q.get('blind') === '1');
     setOrigin(window.location.origin);
     setTopic(TOPIC_KEYS[Math.floor(Math.random() * TOPIC_KEYS.length)]);
-    if (q.get('reset') === '1') {
-      try { localStorage.removeItem(RUN_KEY); localStorage.removeItem('tc-mine'); } catch {}
+    const reset = q.get('reset') === '1';
+    if (reset) {
+      try { for (const k of [RUN_KEY, 'tc-mine', 'tc-voted', 'tc-seen']) localStorage.removeItem(k); } catch {}
       q.delete('reset');
       const qs = q.toString();
       window.history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : ''));
@@ -131,10 +161,22 @@ export default function TempCheck() {
     const r = readRun();
     setRun(r);
     const t = q.get('take');
-    if (t && /^[A-Za-z0-9_-]{1,40}$/.test(t)) { setFocusId(t); setPhase('landed'); }
-    else if (r) { setFocusId(r.take.id); setPhase('landed'); }
-    else setPhase('intro');
-  }, []);
+    (async () => {
+      if (reset) await fetch('/api/mine', { method: 'DELETE' }).catch(() => {});
+      const j = await loadMine();
+      if (t && /^[A-Za-z0-9_-]{1,40}$/.test(t)) { setFocusId(t); setPhase('landed'); }
+      else if (j?.takes.length) setPhase('mine');
+      else if (r) { setFocusId(r.take.id); setPhase('landed'); }
+      else setPhase('intro');
+    })();
+  }, [loadMine]);
+
+  // keep live vote counts and the unlock countdown fresh while My Takes is open
+  useEffect(() => {
+    if (phase !== 'mine') return;
+    const id = setInterval(() => { setTick((n) => n + 1); if (document.visibilityState === 'visible') loadMine(); }, 30000);
+    return () => clearInterval(id);
+  }, [phase, loadMine]);
 
   // ---- data ----
   const load = useCallback(async () => {
@@ -168,10 +210,11 @@ export default function TempCheck() {
   }, [focusId, loadStatus]);
 
   const begin = async () => {
-    if (readRun()) { const r = readRun(); setRun(r); setFocusId(r.take.id); setPhase('landed'); return; }
     setStarting(true);
+    setReveal(null); setVotes({});
     try {
-      const r = await fetch(`/api/warmup?exclude=${encodeURIComponent(myIds().join(','))}`, { cache: 'no-store' });
+      const exclude = [...myIds(), ...votedIds().slice(-40)].slice(-50);
+      const r = await fetch(`/api/warmup?exclude=${encodeURIComponent(exclude.join(','))}`, { cache: 'no-store' });
       const j = await r.json();
       if (r.ok && j.warmup?.length) setWarmSeq(j.warmup); else setWarmSeq(data?.warmup || null);
     } catch { setWarmSeq(data?.warmup || null); }
@@ -183,22 +226,25 @@ export default function TempCheck() {
   // the take the landing card is about (live status first, then my local run record)
   const focusTake = useMemo(() => {
     if (status?.take && status.take.id === focusId) return status.take;
-    if (owner) return { ...run.take, kind: 'user', agreeCount: 0, disagreeCount: 0, agreePct: null, votes: null };
+    const m = mine?.takes.find((t) => t.id === focusId);
+    if (m) return m;
+    if (run?.take.id === focusId) return { ...run.take, kind: 'user', agreeCount: 0, disagreeCount: 0, agreePct: null, votes: null };
     return null;
-  }, [status, focusId, owner, run]);
+  }, [status, focusId, mine, run]);
   const focusNeighbors = useMemo(() => {
     if (status?.take?.id === focusId && status.neighbors?.length) return status.neighbors;
-    return owner ? run.neighbors : [];
-  }, [status, focusId, owner, run]);
-  const myPrediction = focusTake?.prediction ?? (owner ? run.prediction : null);
+    return run?.take.id === focusId ? run.neighbors : [];
+  }, [status, focusId, run]);
+  const myPrediction = focusTake?.prediction ?? (run?.take.id === focusId ? run.prediction : null);
 
   const allTakes = useMemo(() => {
     if (!data) return [];
     const list = [...data.seeds, ...data.userTakes];
     for (const w of warmSeq || []) if (!list.some((t) => t.id === w.id)) list.push(w);
+    for (const t of mine?.takes || []) if (!list.some((x) => x.id === t.id)) list.push(t);
     if (focusTake && !list.some((t) => t.id === focusTake.id)) list.push({ ...focusTake, kind: 'user' });
-    return list;
-  }, [data, focusTake, warmSeq]);
+    return list.map((t) => (mineIds.has(t.id) || run?.take.id === t.id ? { ...t, mine: true } : t));
+  }, [data, focusTake, warmSeq, mine, mineIds, run]);
 
   // ---- map ----
   useEffect(() => {
@@ -252,11 +298,15 @@ export default function TempCheck() {
     } else if (phase === 'intro') {
       m.setFocus(null);
       m.flyTo(0, 0, 1.02, { screenX: mobile ? m.w * 0.5 : m.w * 0.6, duration: 1600 });
+    } else if (phase === 'mine') {
+      m.setFocus(null);
+      const pts = (mine?.takes || []).map((t) => m.byId?.get(t.id) || t);
+      if (pts.length) m.fitPoints(pts, mobile ? { x0: 0.12, x1: 0.88, y0: 0.1, y1: 0.3 } : { x0: 0.5, x1: 0.9, y0: 0.2, y1: 0.8 }, 2.2, 1500);
     } else if (phase === 'drop' || phase === 'placing') {
       m.setFocus(null);
       m.fitPoints(warmup.map((w) => m.byId?.get(w.id) || w), mobile ? { x0: 0.08, x1: 0.92, y0: 0.08, y1: 0.3 } : { x0: 0.46, x1: 0.94, y0: 0.14, y1: 0.86 }, 1.6);
     } else m.setFocus(null);
-  }, [phase, idx, dataReady, current?.id, revealed, panelLeader]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [phase, idx, dataReady, current?.id, revealed, panelLeader, mine?.takes.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const onResize = () => { if (phase === 'warmup' && revealed) mapRef.current?.setLeader(panelLeader()); };
@@ -300,6 +350,7 @@ export default function TempCheck() {
     if (!current || voting || reveal) return;
     setVoting(true);
     setVotes((v) => ({ ...v, [current.id]: choice }));
+    try { localStorage.setItem('tc-voted', JSON.stringify([...votedIds().filter((i) => i !== current.id), current.id].slice(-200))); } catch {}
     let res;
     try {
       const r = await fetch('/api/vote', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ takeId: current.id, vote: choice }) });
@@ -319,8 +370,9 @@ export default function TempCheck() {
   const next = useCallback(() => {
     setReveal(null);
     if (idx < warmup.length - 1) setIdx((i) => i + 1);
-    else { setDropStep('write'); setPhase('drop'); }
-  }, [idx, warmup.length]);
+    else if (canAdd) { setDropStep('write'); setPhase('drop'); }
+    else { loadMine(); setPhase('mine'); }
+  }, [idx, warmup.length, canAdd, loadMine]);
 
   // ---- drop (one take per browser): write, then one-tap prediction ----
   const shuffleTopic = () => setTopic((t) => TOPIC_KEYS[(TOPIC_KEYS.indexOf(t) + 1 + Math.floor(Math.random() * (TOPIC_KEYS.length - 1))) % TOPIC_KEYS.length]);
@@ -331,8 +383,6 @@ export default function TempCheck() {
     setDropStep('predict');
   };
   const submitTake = async (side) => {
-    const existing = readRun();
-    if (existing) { setRun(existing); setFocusId(existing.take.id); setPhase('landed'); return; }
     const text = draft.trim();
     if (!text) return;
     setPlaceError(null);
@@ -342,6 +392,7 @@ export default function TempCheck() {
       const pred = PREDICT[side];
       const r = await fetch('/api/place', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, prediction: pred, topic }) });
       const json = await r.json();
+      if (r.status === 429) { await loadMine(); setPhase('mine'); return; }
       if (!r.ok) { setPlaceError(json.message || 'Could not place that take.'); setDropStep('write'); setPhase('drop'); return; }
       const wait = Math.max(0, 1800 - (performance.now() - started));
       await new Promise((res) => setTimeout(res, wait));
@@ -353,6 +404,8 @@ export default function TempCheck() {
         localStorage.setItem('tc-mine', JSON.stringify([...myIds(), json.take.id].slice(-30)));
       } catch {}
       setRun(record);
+      setDraft('');
+      loadMine();
       setStatus({ take: { ...json.take, prediction: pred }, neighbors: json.neighbors.slice(0, 3) });
       setFocusId(json.take.id);
       setFresh(true); setShowCard(true); setPathOn(false);
@@ -367,11 +420,19 @@ export default function TempCheck() {
   const explore = () => { setShowCard(false); setPhase('explore'); mapRef.current?.flyTo(0, 0, 1, { screenX: isMobile() ? undefined : mapRef.current.w * 0.55, duration: 1400 }); };
   const openCard = () => { setShowCard(true); setPhase('landed'); };
   const togglePath = () => setPathOn((p) => !p);
-  const backToMine = () => {
-    if (!run) return;
-    setStatus(null); setFocusId(run.take.id); setPathOn(false); setShowCard(true); setPhase('landed');
-    try { window.history.replaceState(null, '', `${window.location.pathname}?take=${run.take.id}`); } catch {}
+  const hasMine = Boolean(mine?.takes.length);
+  const openMine = () => {
+    setStatus(null); setFocusId(null); setPathOn(false); setShowCard(true); setFresh(false);
+    try { window.history.replaceState(null, '', window.location.pathname); } catch {}
+    loadMine();
+    setPhase('mine');
   };
+  const openTake = (id) => {
+    setStatus(null); setFocusId(id); setPathOn(false); setShowCard(true); setFresh(false); setPhase('landed');
+    try { window.history.replaceState(null, '', `${window.location.pathname}?take=${id}`); } catch {}
+  };
+  const addAnother = () => { setDraft(''); setPlaceError(null); setDropStep('write'); setPhase('drop'); };
+  const backToMine = openMine;
   const startFresh = () => {
     setStatus(null); setFocusId(null); setPathOn(false);
     try { window.history.replaceState(null, '', window.location.pathname); } catch {}
@@ -385,7 +446,7 @@ export default function TempCheck() {
     setCopied(true); setTimeout(() => setCopied(false), 1600);
   };
 
-  const stepNo = phase === 'intro' || phase === 'boot' ? 0 : phase === 'warmup' ? 1 : phase === 'drop' || phase === 'placing' ? 2 : 3;
+  const stepNo = phase === 'intro' || phase === 'boot' || phase === 'mine' ? 0 : phase === 'warmup' ? 1 : phase === 'drop' || phase === 'placing' ? 2 : 3;
   const takeCount = allTakes.length;
   const live = focusTake && status?.take?.id === focusId;
   const nVotes = live ? votesOf(focusTake) : null;
@@ -422,11 +483,41 @@ export default function TempCheck() {
           <ul className="howto mono">
             <li><span>01</span>Agree or disagree with 6 takes</li>
             <li><span>02</span>Add one opinion of your own</li>
-            <li><span>03</span>See if it blends in or stands out</li>
+            <li><span>03</span>See if it blends in or stands out, and check back on its votes</li>
           </ul>
           {loadError && <p className="error">Could not load the map ({loadError}). <button className="link" onClick={load}>Retry</button></p>}
           <button className="btn primary wide" disabled={!data || starting} onClick={begin}>Begin<span className="arrow">→</span></button>
-          <p className="fine mono">ONE TAKE PER VISITOR · NO ACCOUNTS · NO NAMES</p>
+          <p className="fine mono">ONE TAKE A DAY · NO ACCOUNTS · NO NAMES</p>
+        </section>
+      )}
+
+      {phase === 'mine' && mine && (
+        <section className="panel mine" ref={panelRef}>
+          <div className="eyebrow"><span>MY TAKES</span><span className="mono">{mine.takes.length} ON THE MAP</span></div>
+          <h2>{Object.keys(newBy).length ? 'People have been voting.' : 'Your takes, live.'}</h2>
+          <ol className="mine-list">
+            {mine.takes.map((t) => {
+              const tier = tierFor(standOut(t), { own: true });
+              return (
+                <li key={t.id}>
+                  <button onClick={() => openTake(t.id)}>
+                    <span className="mine-text">{t.text}</span>
+                    <span className="mine-meta mono">
+                      <b className={`tier-${tier.key}`}>{tier.short}</b>
+                      <span>{t.votes ? `${t.votes} ${t.votes === 1 ? 'VOTE' : 'VOTES'} · ${t.agreeCount} AGREED` : 'NO VOTES YET'}</span>
+                      {newBy[t.id] ? <em>+{newBy[t.id]} NEW</em> : null}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+          <div className="mine-actions">
+            <button className="btn primary wide" onClick={begin} disabled={!data || starting}>Vote on more takes<span className="arrow">→</span></button>
+            {mine.canAdd
+              ? <button className="btn wide" onClick={addAnother}>Add today&rsquo;s take</button>
+              : <p className="fine mono">ONE TAKE A DAY · NEXT ONE IN {fmtWait(mine.nextAt).toUpperCase()}</p>}
+          </div>
         </section>
       )}
 
@@ -455,7 +546,7 @@ export default function TempCheck() {
 
       {(phase === 'drop' || phase === 'placing') && dropStep === 'write' && (
         <section className="panel drop" ref={panelRef}>
-          <div className="eyebrow"><span>02 — ADD YOURS</span><span className="mono">ONE PER VISITOR</span></div>
+          <div className="eyebrow"><span>02 — ADD YOURS</span><span className="mono">ONE A DAY</span></div>
           <h2>Write an opinion about <button type="button" className="topic" onClick={shuffleTopic} aria-label={`Topic: ${TOPICS[topic]}. Tap for another topic`}>{TOPICS[topic]}<span aria-hidden="true">↻</span></button></h2>
           <p className="lede">The one you&rsquo;d think twice about saying out loud.</p>
           <form onSubmit={toPredict}>
@@ -527,7 +618,7 @@ export default function TempCheck() {
                 </div>
               </div>
               <div className="row stagger s3">
-                {owner || run ? <button className="btn" onClick={owner ? explore : backToMine}>{owner ? 'Hide card' : 'My take'}</button> : <button className="btn" onClick={startFresh}>Take it</button>}
+                {hasMine ? <button className="btn" onClick={openMine}>My takes ({mine.takes.length})</button> : <button className="btn" onClick={startFresh}>Take it</button>}
                 <button className="btn primary" onClick={explore}>Explore the map<span className="arrow">→</span></button>
               </div>
             </>
@@ -539,7 +630,7 @@ export default function TempCheck() {
         <nav className="dock">
           {focusTake && <button className="btn small" onClick={openCard}>{owner ? 'Your take' : 'This take'}</button>}
           {pathSteps && <button className={`btn small ${pathOn ? 'selected' : ''}`} onClick={togglePath} aria-pressed={pathOn}>{pathOn ? 'Hide my votes' : 'My 6 votes'}</button>}
-          {!run && <button className="btn small" onClick={startFresh}>Take the temp check</button>}
+          {hasMine ? <button className="btn small" onClick={openMine}>My takes</button> : <button className="btn small" onClick={startFresh}>Take the temp check</button>}
         </nav>
       )}
 
@@ -549,7 +640,7 @@ export default function TempCheck() {
           <div className="tooltip-meta mono">
             <span className={`tip-tier tier-${hoverTier.key}`}>{hoverTier.short}</span>
             <span>{votesOf(hover.take) ? `${hover.take.agreeCount} OF ${votesOf(hover.take)} AGREE` : 'NO VOTES YET'}</span>
-            {hover.take.kind === 'user' && <span>NEW</span>}
+            {hover.take.mine ? <span className="tip-you">YOURS</span> : hover.take.kind === 'user' ? <span>NEW</span> : null}
           </div>
         </div>
       )}
