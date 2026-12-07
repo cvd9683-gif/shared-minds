@@ -3,72 +3,79 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ThermalMap, fmtCoord } from './thermal-map.js';
 import { computePath } from '../lib/path.mjs';
 import { heatColor } from './palette.js';
-import { agreeFromTemp, tempWord, guessVerdict, predictionVerdict, RUN_KEY, serializeRun, parseRun } from '../lib/temperature.mjs';
+import { RUN_KEY, serializeRun, parseRun } from '../lib/temperature.mjs';
+import { TIERS, VOTES_FOR_CROWD, PREDICT, TOPICS, TOPIC_KEYS, PROMPT_EXAMPLES, standOut, tierFor, tierIndexOf, predictionLine, nearbyCount, votesOf } from '../lib/standout.mjs';
 import Legend from './Legend.jsx';
 
 const MAX_LEN = 140;
-const AUTO_ADVANCE_MS = 9000;
 const isMobile = () => typeof window !== 'undefined' && window.innerWidth < 760;
-
-function heatWords(p) {
-  if (p >= 85) return 'Burning. Almost nobody on the map has said anything like this.';
-  if (p >= 65) return 'Warm. A few people are near you, but not many.';
-  if (p >= 35) return 'Lukewarm. You have company.';
-  return 'Cool. Plenty of people already think this. Just quietly.';
-}
 
 function readRun() { try { return parseRun(localStorage.getItem(RUN_KEY)); } catch { return null; } }
 const myIds = () => { try { return JSON.parse(localStorage.getItem('tc-mine') || '[]'); } catch { return []; } };
 
-function DotSplit({ pct }) {
-  const n = 40;
-  const on = Math.round((pct / 100) * n);
+// Counts up to a number once, in step with the flock filling in.
+function useCountUp(target, ms = 900, delay = 0) {
+  const [v, setV] = useState(0);
+  useEffect(() => {
+    if (typeof window !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches) { setV(target); return; }
+    let raf, t0;
+    const tick = (now) => {
+      t0 ??= now + delay;
+      const k = Math.max(0, Math.min(1, (now - t0) / ms));
+      setV(Math.round(target * (1 - Math.pow(1 - k, 3))));
+      if (k < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [target, ms, delay]);
+  return v;
+}
+
+// The room: one dot per voter (scaled to 40 when there are more). Dots that agree fill in;
+// a take most people agree with fills the room and blends in, a rare one leaves it dark.
+function Flock({ agree, total, youAgreed }) {
+  const n = Math.max(1, Math.min(total, 40));
+  const on = total ? Math.round((agree / total) * n) : 0;
+  const you = youAgreed ? Math.max(0, on - 1) : n - 1;
+  const step = Math.min(22, 760 / Math.max(1, on));
   return (
-    <div className="split" aria-label={`${pct}% agree`}>
-      <div className="split-dots">{Array.from({ length: n }, (_, i) => <i key={i} className={i < on ? 'on' : ''} />)}</div>
+    <div className="flock" aria-hidden="true">
+      {Array.from({ length: n }, (_, i) => (
+        <i key={i} className={`${i < on ? 'on' : ''}${i === you ? ' you' : ''}`} style={{ '--d': `${i < on ? i * step : 0}ms` }} />
+      ))}
     </div>
   );
 }
 
-// Unified temperature scale: Ice cold / common on the left, burning / rare on the right.
-function TempSlider({ id, label, value, onChange, disabled, implied }) {
-  const word = tempWord(value);
+// Named tier with the ladder underneath, so the scale teaches itself.
+function Tier({ tier, own = false }) {
+  const idx = tierIndexOf(tier);
+  const steps = tier.key === 'clever' ? [...TIERS, tier] : TIERS;
   return (
-    <div className={`tslider ${disabled ? 'dim' : ''}`}>
-      <div className="tslider-head">
-        <label htmlFor={id} className="micro">{label}</label>
-        <output className="tslider-val mono" htmlFor={id} style={{ color: disabled ? undefined : heatColor(value / 100) }}>{Math.round(value)}<small>°</small></output>
-      </div>
-      <div className="tslider-track" style={{ '--v': `${value}%`, '--c': heatColor(value / 100) }}>
-        <input id={id} type="range" min="0" max="100" step="1" value={value} disabled={disabled}
-          aria-valuetext={`${Math.round(value)} degrees, ${word}`} onChange={(e) => onChange(Number(e.target.value))} />
-      </div>
-      <div className="tslider-scale">
-        <span>ICE COLD<em>COMMON</em></span>
-        <span className="tslider-word mono" style={{ color: disabled ? undefined : heatColor(value / 100) }}>{word.toUpperCase()}{implied ? <i> · {implied}</i> : null}</span>
-        <span>BURNING<em>RARE</em></span>
-      </div>
+    <div className={`tier tier-${tier.key}${own ? ' own' : ''}`}>
+      <div className="tier-name">{tier.name}</div>
+      <ol className="ladder" aria-label="From blends in to stands out">
+        {steps.map((t, i) => {
+          const active = t.key === tier.key || (tier.key !== 'clever' && i === idx);
+          return <li key={t.key} className={active ? 'on' : ''}><i /><span>{t.short}</span></li>;
+        })}
+      </ol>
     </div>
   );
 }
 
-// Guess / prediction vs actual on one thermal ramp.
-function TempCompare({ guess, actual, guessLabel = 'YOUR GUESS', actualLabel = 'ACTUAL' }) {
-  const close = Math.abs(guess - actual) < 13;
+function VoteReveal({ reveal, last, onNext }) {
+  const shown = useCountUp(reveal.agreeCount, 900, 120);
+  const few = reveal.total < VOTES_FOR_CROWD;
   return (
-    <div className="tcompare">
-      <div className="tcompare-nums">
-        <div><span className="micro">{guessLabel}</span><b className="mono" style={{ color: heatColor(guess / 100) }}>{Math.round(guess)}°</b><em>{tempWord(guess)}</em></div>
-        <div className="vs mono">VS</div>
-        <div><span className="micro">{actualLabel}</span><b className="mono" style={{ color: heatColor(actual / 100) }}>{Number.isInteger(actual) ? actual : actual.toFixed(1)}°</b><em>{tempWord(actual)}</em></div>
+    <div className="reveal" aria-live="polite">
+      <div className="reveal-count">
+        <Flock agree={reveal.agreeCount} total={reveal.total} youAgreed={reveal.choice === 'agree'} />
+        <p className="count-line"><b className="mono">{shown}</b> of {reveal.total} agreed{reveal.choice === 'agree' ? ', including you.' : '. You didn’t.'}</p>
       </div>
-      <div className="tcompare-bar">
-        <div className="heatbar-ramp" />
-        <div className="tc-span" style={{ left: `${Math.min(guess, actual)}%`, width: `${Math.abs(guess - actual)}%` }} />
-        <div className="tc-mark guess" style={{ left: `${guess}%` }}><span data-side={close && guess < actual ? 'l' : close ? 'r' : 'c'}>YOU</span></div>
-        <div className="tc-mark actual" style={{ left: `${actual}%` }}><span data-side={close && actual <= guess ? 'l' : close ? 'r' : 'c'}>ACTUAL</span></div>
-      </div>
-      <div className="heatbar-scale"><span>ICE COLD · COMMON</span><span>BURNING · RARE</span></div>
+      <div className="stagger s1"><Tier tier={reveal.tier} /></div>
+      <p className="tier-line stagger s2">{few ? `Early read, only ${reveal.total} ${reveal.total === 1 ? 'vote' : 'votes'} so far. ` : ''}{reveal.tier.vote}</p>
+      <button className="btn primary wide stagger s3" onClick={onNext} autoFocus>{last ? 'Add your own' : 'Next take'}<span className="arrow">→</span></button>
     </div>
   );
 }
@@ -83,14 +90,12 @@ export default function TempCheck() {
   const [loadError, setLoadError] = useState(null);
   const [phase, setPhase] = useState('boot');
   const [idx, setIdx] = useState(0);
-  const [choice, setChoice] = useState(null);
-  const [guess, setGuess] = useState(50);      // temperature 0..100
-  const [touched, setTouched] = useState(false);
+  const [voting, setVoting] = useState(false);
   const [reveal, setReveal] = useState(null);
   const [votes, setVotes] = useState({});
   const [draft, setDraft] = useState('');
-  const [prediction, setPrediction] = useState(50);
-  const [predTouched, setPredTouched] = useState(false);
+  const [topic, setTopic] = useState('food');
+  const [dropStep, setDropStep] = useState('write'); // write -> predict
   const [placeError, setPlaceError] = useState(null);
   const [run, setRun] = useState(null);         // my one-shot run (localStorage)
   const [focusId, setFocusId] = useState(null); // take shown in the landing card
@@ -100,8 +105,6 @@ export default function TempCheck() {
   const [showCard, setShowCard] = useState(true);
   const [pathOn, setPathOn] = useState(false);
   const [hover, setHover] = useState(null);
-  const [autoPaused, setAutoPaused] = useState(false);
-  const [autoKey, setAutoKey] = useState(0);
   const [warmSeq, setWarmSeq] = useState(null);
   const [blind, setBlind] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -118,6 +121,7 @@ export default function TempCheck() {
     const q = new URLSearchParams(window.location.search);
     setBlind(q.get('blind') === '1');
     setOrigin(window.location.origin);
+    setTopic(TOPIC_KEYS[Math.floor(Math.random() * TOPIC_KEYS.length)]);
     if (q.get('reset') === '1') {
       try { localStorage.removeItem(RUN_KEY); localStorage.removeItem('tc-mine'); } catch {}
       q.delete('reset');
@@ -201,7 +205,7 @@ export default function TempCheck() {
     const m = new ThermalMap(canvasRef.current, {
       onHover: (h) => setHover(h),
       onPointerWorld: (x, y, z, heat) => {
-        if (readoutRef.current) readoutRef.current.textContent = `X ${fmtCoord(x)}   Y ${fmtCoord(y)}   T ${heat == null ? '--.-' : (heat * 100).toFixed(1)}°   Z ${z.toFixed(2)}`;
+        if (readoutRef.current) readoutRef.current.textContent = `X ${fmtCoord(x)}   Y ${fmtCoord(y)}   ${heat == null ? 'EMPTY' : tierFor(heat * 100).short}   Z ${z.toFixed(2)}`;
         if (swatchRef.current) swatchRef.current.style.background = heat == null ? 'transparent' : heatColor(heat);
       },
       getAvoid: () => {
@@ -291,44 +295,42 @@ export default function TempCheck() {
   }, [landingOn, landingKey]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const m = mapRef.current; if (m?.landing && focusNeighbors?.length) m.landing.neighbors = focusNeighbors; }, [focusNeighbors]);
 
-  // ---- warm-up ----
-  const lockIn = async () => {
-    if (!choice || !current) return;
-    const g = Math.round(guess);
-    const gPct = agreeFromTemp(g);
+  // ---- warm-up: one tap, then the reveal ----
+  const castVote = async (choice) => {
+    if (!current || voting || reveal) return;
+    setVoting(true);
     setVotes((v) => ({ ...v, [current.id]: choice }));
     let res;
     try {
-      const r = await fetch('/api/vote', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ takeId: current.id, vote: choice, guess: gPct }) });
+      const r = await fetch('/api/vote', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ takeId: current.id, vote: choice }) });
       res = await r.json();
       if (!r.ok) throw new Error(res.error);
     } catch {
       const a = current.agreeCount + (choice === 'agree' ? 1 : 0), d = current.disagreeCount + (choice === 'disagree' ? 1 : 0);
       res = { agreeCount: a, disagreeCount: d, agreePct: Math.round((a / (a + d)) * 1000) / 10, offline: true };
     }
-    const pct = Math.round(res.agreePct);
-    const actual = 100 - pct; // same rounding as the crowd % shown beside it
-    const out = { ...res, pct, guess: g, guessPct: gPct, actual, choice, diff: Math.abs(actual - g), majority: (choice === 'agree') === (pct >= 50) };
-    setReveal(out);
-    setAutoKey((k) => k + 1);
-    mapRef.current?.updateTake(current.id, { agreePct: res.agreePct, agreeCount: res.agreeCount, disagreeCount: res.disagreeCount });
+    const counted = { heatPercentile: current.heatPercentile, agreeCount: res.agreeCount, disagreeCount: res.disagreeCount, agreePct: res.agreePct };
+    const s = standOut(counted);
+    setReveal({ ...res, choice, total: res.agreeCount + res.disagreeCount, standOut: s, tier: tierFor(s) });
+    setVoting(false);
+    mapRef.current?.updateTake(current.id, counted);
   };
 
   const next = useCallback(() => {
-    setReveal(null); setChoice(null); setGuess(50); setTouched(false); setAutoPaused(false);
+    setReveal(null);
     if (idx < warmup.length - 1) setIdx((i) => i + 1);
-    else setPhase('drop');
+    else { setDropStep('write'); setPhase('drop'); }
   }, [idx, warmup.length]);
 
-  useEffect(() => {
-    if (!reveal || autoPaused) return;
-    const t = setTimeout(next, AUTO_ADVANCE_MS);
-    return () => clearTimeout(t);
-  }, [reveal, autoPaused, next, autoKey]);
-
-  // ---- drop (one take per browser) ----
-  const submitTake = async (e) => {
+  // ---- drop (one take per browser): write, then one-tap prediction ----
+  const shuffleTopic = () => setTopic((t) => TOPIC_KEYS[(TOPIC_KEYS.indexOf(t) + 1 + Math.floor(Math.random() * (TOPIC_KEYS.length - 1))) % TOPIC_KEYS.length]);
+  const toPredict = (e) => {
     e?.preventDefault();
+    if (draft.trim().length < 6) return;
+    setPlaceError(null);
+    setDropStep('predict');
+  };
+  const submitTake = async (side) => {
     const existing = readRun();
     if (existing) { setRun(existing); setFocusId(existing.take.id); setPhase('landed'); return; }
     const text = draft.trim();
@@ -337,11 +339,11 @@ export default function TempCheck() {
     setPhase('placing');
     const started = performance.now();
     try {
-      const pred = Math.round(prediction);
-      const r = await fetch('/api/place', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, prediction: pred }) });
+      const pred = PREDICT[side];
+      const r = await fetch('/api/place', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, prediction: pred, topic }) });
       const json = await r.json();
-      if (!r.ok) { setPlaceError(json.message || 'Could not place that take.'); setPhase('drop'); return; }
-      const wait = Math.max(0, 1400 - (performance.now() - started));
+      if (!r.ok) { setPlaceError(json.message || 'Could not place that take.'); setDropStep('write'); setPhase('drop'); return; }
+      const wait = Math.max(0, 1800 - (performance.now() - started));
       await new Promise((res) => setTimeout(res, wait));
       const m = mapRef.current;
       const steps = computePath(warmup.map((w) => m.byId?.get(w.id) || w), votes, json.take);
@@ -362,7 +364,7 @@ export default function TempCheck() {
     }
   };
 
-  const explore = () => { setShowCard(false); setPhase('explore'); };
+  const explore = () => { setShowCard(false); setPhase('explore'); mapRef.current?.flyTo(0, 0, 1, { screenX: isMobile() ? undefined : mapRef.current.w * 0.55, duration: 1400 }); };
   const openCard = () => { setShowCard(true); setPhase('landed'); };
   const togglePath = () => setPathOn((p) => !p);
   const backToMine = () => {
@@ -386,20 +388,27 @@ export default function TempCheck() {
   const stepNo = phase === 'intro' || phase === 'boot' ? 0 : phase === 'warmup' ? 1 : phase === 'drop' || phase === 'placing' ? 2 : 3;
   const takeCount = allTakes.length;
   const live = focusTake && status?.take?.id === focusId;
-  const nVotes = live ? (focusTake.votes ?? (focusTake.agreeCount + focusTake.disagreeCount)) : null;
-  const actualTemp = focusTake ? Math.round(focusTake.heatPercentile * 10) / 10 : null;
+  const nVotes = live ? votesOf(focusTake) : null;
+  const ownS = focusTake ? standOut(focusTake) : null;
+  const ownTier = focusTake ? tierFor(ownS, { own: true }) : null;
+  const near = focusTake && allTakes.length ? nearbyCount(focusTake, allTakes) : null;
+  const countLine = !focusTake ? null
+    : nVotes >= VOTES_FOR_CROWD ? `${focusTake.agreeCount} of ${nVotes} people agree with ${owner ? 'you' : 'it'}.`
+    : near === 0 ? `No other take on the map sits near ${owner ? 'yours' : 'this one'}.`
+    : `${near <= 3 ? 'Only ' : ''}${near} of ${Math.max(0, takeCount - 1)} takes sit near ${owner ? 'yours' : 'this one'}.`;
+  const hoverTier = hover ? tierFor(standOut(hover.take)) : null;
 
   return (
     <main className={`tc phase-${phase}${pathOn ? ' path-on' : ''}`}>
-      <canvas ref={canvasRef} className="map" aria-label="Thermal map of anonymous hot takes. Drag to pan, scroll or pinch to zoom." />
+      <canvas ref={canvasRef} className="map" aria-label="Map of anonymous hot takes, grouped by topic. Takes many people share blend in; rare ones stand out. Drag to pan, scroll or pinch to zoom." />
 
       <header className="chrome-top">
         <div className="brand">
           <span className="wordmark">TEMP CHECK</span>
-          <span className="tagline">An anonymous thermal map of hot takes</span>
+          <span className="tagline">Do your opinions blend in or stand out?</span>
         </div>
         <ol className="steps">
-          {['WARM UP', 'DROP YOUR TAKE', 'WHERE YOU LAND'].map((s, i) => (
+          {['VOTE', 'ADD YOURS', 'WHERE YOU LAND'].map((s, i) => (
             <li key={s} className={stepNo === i + 1 ? 'active' : stepNo > i + 1 ? 'done' : ''}><span>0{i + 1}</span>{s}</li>
           ))}
         </ol>
@@ -408,12 +417,12 @@ export default function TempCheck() {
       {phase === 'intro' && (
         <section className="panel intro" ref={panelRef}>
           <div className="eyebrow"><span>TEMP CHECK</span><span className="mono">{takeCount ? `${takeCount} TAKES` : 'LOADING'}</span></div>
-          <h1>Is your opinion actually rare?</h1>
-          <p className="lede">{blind ? 'Every dot cluster is an anonymous take. Vote, guess how hot each one runs, then add your own and see where it lands.' : 'Every dot cluster is an anonymous take. Ideas lots of people share pool together and run cool. Takes almost nobody shares sit on the edges and burn.'}</p>
+          <h1>Do you blend in or stand out?</h1>
+          <p className="lede">Every mark on this map is an anonymous opinion, grouped by topic. The ones lots of people share fade into the crowd. The ones almost nobody shares stand out.</p>
           <ul className="howto mono">
-            <li><span>01</span>Vote on 6 takes and guess their temperature</li>
-            <li><span>02</span>Drop one take of your own, anonymously</li>
-            <li><span>03</span>See where it lands, and check back on its votes</li>
+            <li><span>01</span>Agree or disagree with 6 takes</li>
+            <li><span>02</span>Add one opinion of your own</li>
+            <li><span>03</span>See if it blends in or stands out</li>
           </ul>
           {loadError && <p className="error">Could not load the map ({loadError}). <button className="link" onClick={load}>Retry</button></p>}
           <button className="btn primary wide" disabled={!data || starting} onClick={begin}>Begin<span className="arrow">→</span></button>
@@ -422,72 +431,64 @@ export default function TempCheck() {
       )}
 
       {phase === 'warmup' && current && (
-        <section className={`panel warm ${reveal ? 'is-revealed' : 'is-blind'}`} ref={panelRef} onPointerEnter={() => reveal && setAutoPaused(true)}>
-          <div className="eyebrow"><span>01 — WARM UP</span><span className="mono">{idx + 1} / {warmup.length}</span></div>
+        <section key={current.id} className={`panel warm ${reveal ? 'is-revealed' : 'is-blind'}`} ref={panelRef}>
+          <div className="eyebrow"><span>01 — VOTE</span><span className="mono">{idx + 1} / {warmup.length}</span></div>
           <div className="progress">{warmup.map((w, i) => <i key={w.id} className={i < idx ? 'done' : i === idx ? 'now' : ''} />)}</div>
           {current.source && current.source !== 'seed' && (
             <div className="tag-row"><span className="tag">{current.source === 'visitor' && Date.now() - (current.createdAt || 0) < 6 * 3.6e6 ? 'LIVE SUBMISSION' : 'VISITOR TAKE'}</span><span className="mono dimtext">ANONYMOUS</span></div>
           )}
           <blockquote className="take-text">{current.text}</blockquote>
 
-          {!reveal && (
+          {!reveal ? (
             <>
               <div className="choice" role="group" aria-label="Your vote">
-                <button className={`btn ${choice === 'agree' ? 'selected' : ''}`} onClick={() => setChoice('agree')} aria-pressed={choice === 'agree'}>Agree</button>
-                <button className={`btn ${choice === 'disagree' ? 'selected' : ''}`} onClick={() => setChoice('disagree')} aria-pressed={choice === 'disagree'}>Disagree</button>
+                <button className="btn" disabled={voting} onClick={() => castVote('agree')}>Agree</button>
+                <button className="btn" disabled={voting} onClick={() => castVote('disagree')}>Disagree</button>
               </div>
-              <TempSlider id="guess" label="HOW HOT DOES IT RUN?" value={guess} disabled={!choice}
-                onChange={(v) => { setGuess(v); setTouched(true); }} implied={`≈${agreeFromTemp(guess)}% AGREE`} />
-              <button className="btn primary wide" disabled={!choice} onClick={lockIn}>{choice ? (touched ? 'Lock in temperature' : `Lock in ${Math.round(guess)}°`) : 'Pick a side first'}<span className="arrow">→</span></button>
-              <p className="blind-note mono">ITS SPOT ON THE MAP STAYS HIDDEN UNTIL YOU LOCK IN</p>
+              <p className="blind-note mono">THEN SEE IF IT BLENDS IN OR STANDS OUT</p>
             </>
-          )}
-
-          {reveal && (
-            <div className="reveal">
-              <TempCompare guess={reveal.guess} actual={reveal.actual} />
-              <div className="reveal-num mono"><b>{reveal.pct}%</b> agree <span className="dimtext">/ {100 - reveal.pct}% disagree</span></div>
-              <DotSplit pct={reveal.pct} />
-              <dl className="stats mono">
-                <div><dt>YOU</dt><dd>{reveal.choice === 'agree' ? 'AGREE' : 'DISAGREE'}</dd></div>
-                <div><dt>OFF BY</dt><dd>{reveal.diff}°</dd></div>
-                <div><dt>VOTES</dt><dd>{reveal.agreeCount + reveal.disagreeCount}</dd></div>
-              </dl>
-              <p className="verdict">{reveal.agreeCount + reveal.disagreeCount < 5
-                ? <>Early read: only {reveal.agreeCount + reveal.disagreeCount} {reveal.agreeCount + reveal.disagreeCount === 1 ? 'vote' : 'votes'} so far. You just moved the needle for everyone after you.</>
-                : <>{guessVerdict(reveal.diff)} {reveal.majority ? 'You are with the majority on this one.' : 'You are in the minority on this one.'}</>}</p>
-              <button className="btn primary wide next" onClick={next}>
-                {idx < warmup.length - 1 ? 'Next take' : 'Drop your take'}<span className="arrow">→</span>
-                {!autoPaused && <span key={autoKey} className="auto" style={{ animationDuration: `${AUTO_ADVANCE_MS}ms` }} />}
-              </button>
-            </div>
+          ) : (
+            <VoteReveal reveal={reveal} last={idx >= warmup.length - 1} onNext={next} />
           )}
         </section>
       )}
 
-      {(phase === 'drop' || phase === 'placing') && (
+      {(phase === 'drop' || phase === 'placing') && dropStep === 'write' && (
         <section className="panel drop" ref={panelRef}>
-          <div className="eyebrow"><span>02 — DROP YOUR TAKE</span><span className="mono">ONE PER VISITOR</span></div>
-          <h2>What do you think that nobody says out loud?</h2>
-          <form onSubmit={submitTake}>
-            <textarea value={draft} maxLength={MAX_LEN} rows={3} disabled={phase === 'placing'} autoFocus
-              placeholder="Airport carpet is the best carpet." onChange={(e) => { setDraft(e.target.value); setPlaceError(null); }}
-              onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) submitTake(e); }} aria-label="Your hot take" />
+          <div className="eyebrow"><span>02 — ADD YOURS</span><span className="mono">ONE PER VISITOR</span></div>
+          <h2>Write an opinion about <button type="button" className="topic" onClick={shuffleTopic} aria-label={`Topic: ${TOPICS[topic]}. Tap for another topic`}>{TOPICS[topic]}<span aria-hidden="true">↻</span></button></h2>
+          <p className="lede">The one you&rsquo;d think twice about saying out loud.</p>
+          <form onSubmit={toPredict}>
+            <textarea value={draft} maxLength={MAX_LEN} rows={3} autoFocus
+              placeholder={PROMPT_EXAMPLES[topic]} onChange={(e) => { setDraft(e.target.value); setPlaceError(null); }}
+              onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) toPredict(e); }} aria-label="Your opinion" />
             <div className="field-meta mono"><span>NO NAMES. NO ACCOUNTS.</span><span>{draft.length} / {MAX_LEN}</span></div>
-            <TempSlider id="predict" label="HOW HOT WILL YOURS RUN?" value={prediction} disabled={phase === 'placing'}
-              onChange={(v) => { setPrediction(v); setPredTouched(true); }} />
             {placeError && <p className="error" role="alert">{placeError}</p>}
-            {phase === 'placing' ? (
-              <div className="placing mono" aria-live="polite">
-                <div><span>MODERATION</span><i /></div>
-                <div><span>EMBEDDING</span><i /></div>
-                <div><span>FINDING NEIGHBOURS</span><i /></div>
-                <div><span>TAKING ITS TEMPERATURE</span><i /></div>
-              </div>
-            ) : (
-              <button className="btn primary wide" type="submit" disabled={draft.trim().length < 6}>{predTouched ? `Place it · I predict ${Math.round(prediction)}°` : 'Place it on the map'}<span className="arrow">→</span></button>
-            )}
+            <button className="btn primary wide" type="submit" disabled={draft.trim().length < 6}>Next<span className="arrow">→</span></button>
           </form>
+        </section>
+      )}
+
+      {(phase === 'drop' || phase === 'placing') && dropStep === 'predict' && (
+        <section className="panel drop predict" ref={panelRef}>
+          <div className="eyebrow"><span>02 — ADD YOURS</span>{phase === 'drop' && <button className="close mono" onClick={() => setDropStep('write')}>EDIT</button>}</div>
+          <blockquote className="take-text own">{draft.trim()}</blockquote>
+          {phase === 'drop' ? (
+            <>
+              <h2>Will it blend in or stand out?</h2>
+              <div className="choice tall" role="group" aria-label="Your prediction">
+                <button className="btn" onClick={() => submitTake('blend')}><span className="swatch-dot blend" />Blend in</button>
+                <button className="btn" onClick={() => submitTake('stand')}><span className="swatch-dot stand" />Stand out</button>
+              </div>
+            </>
+          ) : (
+            <div className="placing mono" aria-live="polite">
+              <div><span>KEEPING IT ANONYMOUS</span><i /></div>
+              <div><span>READING IT</span><i /></div>
+              <div><span>FINDING ITS NEIGHBOURS</span><i /></div>
+              <div><span>BLEND IN OR STAND OUT</span><i /></div>
+            </div>
+          )}
         </section>
       )}
 
@@ -507,45 +508,27 @@ export default function TempCheck() {
           {focusTake && (
             <>
               <blockquote className="take-text own">{focusTake.text}</blockquote>
-              <div className="coords mono"><span>X {fmtCoord(focusTake.x)}</span><span>Y {fmtCoord(focusTake.y)}</span></div>
-              <div className="live-status" aria-live="polite">
+              <div className="stagger s1"><Tier tier={ownTier} own={owner} /></div>
+              <p className="count-line stagger s2">{countLine}</p>
+              <p className="tier-line stagger s2">{owner ? ownTier.own : ownTier.vote}</p>
+              {myPrediction != null && <p className="tier-line dimtext stagger s3">{predictionLine(myPrediction, ownS)}</p>}
+              <div className="live-status stagger s3" aria-live="polite">
                 <i className={live ? 'on' : ''} />
-                <span className="micro">{owner ? 'YOUR TAKE SO FAR' : 'THIS TAKE SO FAR'}</span>
+                <span className="micro">SO FAR</span>
                 <b className="mono">{live
-                  ? (nVotes ? `${nVotes} ${nVotes === 1 ? 'vote' : 'votes'} · ${Math.round(focusTake.agreePct)}% agreed` : '0 votes so far')
-                  : statusError ? 'live count unavailable' : '…'}</b>
+                  ? (nVotes ? `${nVotes} ${nVotes === 1 ? 'vote' : 'votes'} · ${focusTake.agreeCount} agreed` : 'No votes yet')
+                  : statusError ? 'Live count unavailable' : '…'}</b>
               </div>
-              {myPrediction != null
-                ? <TempCompare guess={myPrediction} actual={actualTemp} guessLabel={owner ? 'YOUR PREDICTION' : 'PREDICTED'} actualLabel="ACTUAL" />
-                : (
-                  <div className="temp-read">
-                    <div className="temp-num mono" style={{ color: heatColor(actualTemp / 100) }}>{actualTemp.toFixed(1)}<small>°</small></div>
-                    <div className="temp-copy"><div className="micro">RARER THAN {Math.round(actualTemp)}% OF THE MAP</div></div>
-                  </div>
-                )}
-              <p className="verdict small">{myPrediction != null ? `${predictionVerdict(myPrediction, actualTemp)} ` : ''}<span className="dimtext">{heatWords(actualTemp)}</span></p>
-              {focusNeighbors?.length > 0 && (
-                <div className="neighbors">
-                  <div className="micro">NEAREST TAKES · REAL CROWD</div>
-                  <ol>
-                    {focusNeighbors.slice(0, 3).map((n, i) => (
-                      <li key={n.id}><span className="mono idx">0{i + 1}</span><span className="ntext">{n.text}</span><span className="mono sim">{n.agreePct == null ? 'NEW' : `${Math.round(n.agreePct)}%`}<em>AGREE</em></span></li>
-                    ))}
-                  </ol>
-                </div>
-              )}
-              <div className="row">
-                {pathSteps
-                  ? <button className={`btn ${pathOn ? 'selected' : ''}`} onClick={togglePath} aria-pressed={pathOn}>{pathOn ? 'Hide my path' : 'View my 6-vote path'}</button>
-                  : (run ? <button className="btn" onClick={backToMine}>My take</button> : <button className="btn" onClick={startFresh}>Take it</button>)}
-                <button className="btn primary" onClick={explore}>Explore the map<span className="arrow">→</span></button>
-              </div>
-              <div className="checkback">
-                <span className="micro">CHECK BACK ANYTIME · ANONYMOUS LINK</span>
+              <div className="checkback stagger s3">
+                <span className="micro">CHECK BACK LATER · ANONYMOUS LINK</span>
                 <div className="checkback-row">
                   <input id="checkback" className="mono" readOnly value={checkUrl} onFocus={(e) => e.target.select()} aria-label="Check-back link" />
                   <button className="btn small" onClick={copyLink}>{copied ? 'Copied' : 'Copy'}</button>
                 </div>
+              </div>
+              <div className="row stagger s3">
+                {owner || run ? <button className="btn" onClick={owner ? explore : backToMine}>{owner ? 'Hide card' : 'My take'}</button> : <button className="btn" onClick={startFresh}>Take it</button>}
+                <button className="btn primary" onClick={explore}>Explore the map<span className="arrow">→</span></button>
               </div>
             </>
           )}
@@ -555,7 +538,7 @@ export default function TempCheck() {
       {(phase === 'explore' || (phase === 'landed' && !showCard)) && (
         <nav className="dock">
           {focusTake && <button className="btn small" onClick={openCard}>{owner ? 'Your take' : 'This take'}</button>}
-          {pathSteps && <button className={`btn small ${pathOn ? 'selected' : ''}`} onClick={togglePath} aria-pressed={pathOn}>{pathOn ? 'Hide path' : 'View my 6-vote path'}</button>}
+          {pathSteps && <button className={`btn small ${pathOn ? 'selected' : ''}`} onClick={togglePath} aria-pressed={pathOn}>{pathOn ? 'Hide my votes' : 'My 6 votes'}</button>}
           {!run && <button className="btn small" onClick={startFresh}>Take the temp check</button>}
         </nav>
       )}
@@ -564,9 +547,8 @@ export default function TempCheck() {
         <div className="tooltip" style={{ left: hover.sx, top: hover.sy }} data-flip={hover.sx > (typeof window !== 'undefined' ? window.innerWidth - 340 : 9999) ? 'left' : 'right'}>
           <p>{hover.take.text}</p>
           <div className="tooltip-meta mono">
-            <span style={{ color: heatColor(hover.take.h ?? hover.take.heatPercentile / 100) }}>■</span>
-            <span>HEAT {(hover.take.heatPercentile ?? 50).toFixed(1)}°</span>
-            <span>{hover.take.agreePct == null ? 'NO VOTES YET' : `${Math.round(hover.take.agreePct)}% AGREE`}</span>
+            <span className={`tip-tier tier-${hoverTier.key}`}>{hoverTier.short}</span>
+            <span>{votesOf(hover.take) ? `${hover.take.agreeCount} OF ${votesOf(hover.take)} AGREE` : 'NO VOTES YET'}</span>
             {hover.take.kind === 'user' && <span>NEW</span>}
           </div>
         </div>
@@ -576,7 +558,7 @@ export default function TempCheck() {
         <Legend hideCaption={blind} />
         <div className="count mono">{takeCount ? `${takeCount} TAKES ON THE MAP` : ''}</div>
         <div className="controls">
-          <div className="readout mono"><i ref={swatchRef} className="swatch" /><span ref={readoutRef}>X 0.000000   Y 0.000000   T --.-°   Z 1.00</span></div>
+          <div className="readout mono"><i ref={swatchRef} className="swatch" /><span ref={readoutRef}>X 0.000000   Y 0.000000   —   Z 1.00</span></div>
           <div className="zoom">
             <button className="btn icon" aria-label="Zoom in" onClick={() => mapRef.current?.animateZoom(1.5)}>+</button>
             <button className="btn icon" aria-label="Zoom out" onClick={() => mapRef.current?.animateZoom(1 / 1.5)}>−</button>

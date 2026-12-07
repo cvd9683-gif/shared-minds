@@ -8,7 +8,8 @@
 //   live thermal camera while the base layer stays cached (crisp vector dots, no blur).
 // - Overlay (every frame): take nodes, target rings, focus box, white path trace, hover pixels
 //   tinted by the real field temperature under the cursor, landing target box.
-import { BG, TIERS, HOT_TINT, tierIndex, heatColor } from './palette.js';
+import { BG, ACCENT, TIERS, HOT_TINT, tierIndex, heatColor } from './palette.js';
+import { standOut, tierFor, TOPICS } from '../lib/standout.mjs';
 import { layoutLabels, leaderSegment } from './labels.js';
 
 const G = 256;          // field grid resolution
@@ -116,8 +117,10 @@ export class ThermalMap {
 
   // ---------- data ----------
   setTakes(takes) {
-    this.takes = takes.map((t) => ({ ...t, h: clamp((t.heatPercentile ?? 50) / 100, 0, 1), a: t.agreePct == null ? null : t.agreePct / 100 }));
+    // h = how much a take stands out (0 blends in, 1 stands out): crowd votes, else map rarity
+    this.takes = takes.map((t) => ({ ...t, h: clamp(standOut(t) / 100, 0, 1), a: t.agreePct == null ? null : t.agreePct / 100 }));
     this.byId = new Map(this.takes.map((t) => [t.id, t]));
+    this._buildTopics();
     this.hottest = [...this.takes].filter((t) => t.kind !== 'user').sort((a, b) => b.h - a.h).slice(0, 5);
     this._buildField();
     this._buildSparks();
@@ -129,6 +132,25 @@ export class ThermalMap {
     if (!t) return;
     Object.assign(t, patch);
     if (patch.agreePct != null) t.a = patch.agreePct / 100;
+    t.h = clamp(standOut(t) / 100, 0, 1);
+  }
+
+  // Topic labels sit where each topic actually concentrates: the take with the most
+  // same-topic neighbours nearby. Topics that never gather in one place get no label.
+  _buildTopics() {
+    const by = new Map();
+    for (const t of this.takes) if (t.topic && TOPICS[t.topic] && t.kind !== 'user') (by.get(t.topic) || by.set(t.topic, []).get(t.topic)).push(t);
+    const out = [];
+    for (const [key, list] of by) {
+      let best = null, bestN = 0;
+      for (const a of list) {
+        const nb = list.filter((b) => Math.hypot(a.x - b.x, a.y - b.y) < 0.2);
+        if (nb.length > bestN) { bestN = nb.length; best = nb; }
+      }
+      if (bestN < 4) continue;
+      out.push({ key, label: TOPICS[key].toUpperCase(), n: bestN, x: best.reduce((q, b) => q + b.x, 0) / bestN, y: best.reduce((q, b) => q + b.y, 0) / bestN });
+    }
+    this.topics = out.sort((a, b) => b.n - a.n);
   }
 
   _buildField() {
@@ -500,6 +522,7 @@ export class ThermalMap {
     }
     this._drawSparks(ctx, t);
     this._drawNodes(ctx);
+    this._drawTopics(ctx, now);
     this._drawRings(ctx, t);
     if (this.pointer && this.pointers.size === 0) this._drawHoverPixels(ctx, t);
     this._drawFocus(ctx, now);
@@ -578,7 +601,7 @@ export class ThermalMap {
       const [x, y] = this.w2s(s.x, s.y);
       if (x < -10 || y < -10 || x > this.w + 10 || y > this.h + 10) continue;
       ctx.globalAlpha = (a - 0.55) / 0.45;
-      ctx.fillStyle = '#ffe9a8';
+      ctx.fillStyle = '#ffffff';
       ctx.fillRect(Math.round(x - sz / 2), Math.round(y - sz / 2), sz, sz);
     }
     ctx.globalAlpha = 1;
@@ -587,6 +610,21 @@ export class ThermalMap {
   _drawNodes(ctx) {
     const z = this.view.zoom;
     const vis = clamp((z - 2.3) / 0.7, 0, 1);
+    // zoomed out: every take is a small hollow ring, so you can see where the points are
+    if (vis < 1) {
+      ctx.lineWidth = 1;
+      for (const tk of this.takes) {
+        if (tk.kind === 'user') continue;
+        const [x, y] = this.w2s(tk.x, tk.y);
+        if (x < -8 || y < -8 || x > this.w + 8 || y > this.h + 8) continue;
+        ctx.globalAlpha = (1 - vis) * (0.35 + tk.h * 0.5);
+        ctx.strokeStyle = BG; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.arc(x, y, 2.6, 0, Math.PI * 2); ctx.stroke();
+        ctx.strokeStyle = '#fff'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(x, y, 2.6, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
     for (const tk of this.takes) {
       if (vis <= 0 && tk.kind !== 'user') continue;
       const [x, y] = this.w2s(tk.x, tk.y);
@@ -600,14 +638,14 @@ export class ThermalMap {
       ctx.fill();
       ctx.beginPath();
       ctx.arc(x, y, r, 0, Math.PI * 2);
-      ctx.fillStyle = tk.kind === 'user' ? '#ffffff' : heatColor(tk.h);
+      ctx.fillStyle = tk.kind === 'user' ? ACCENT : heatColor(tk.h);
       ctx.fill();
     }
     ctx.globalAlpha = 1;
   }
 
   _drawRings(ctx, t) {
-    if (!this.hottest || !(this.mode === 'intro' || this.mode === 'explore')) return;
+    if (!this.hottest || this.mode !== 'intro') return;
     ctx.strokeStyle = '#ffffff';
     ctx.lineWidth = 1;
     this.hottest.forEach((tk, i) => {
@@ -621,7 +659,7 @@ export class ThermalMap {
       ctx.globalAlpha = 0.45;
       ctx.beginPath(); ctx.moveTo(Math.round(x) + 0.5, y - 8); ctx.lineTo(Math.round(x) + 0.5, y - 34); ctx.stroke();
       ctx.font = MONO_S;
-      this._text(ctx, `${(tk.h * 100).toFixed(1)}°`, Math.round(x) + 4, y - 28, 0.75);
+      this._text(ctx, tierFor(tk.h * 100).short, Math.round(x) + 4, y - 28, 0.75);
     });
     ctx.globalAlpha = 1;
   }
@@ -747,7 +785,7 @@ export class ThermalMap {
       const mx = (lx + ex) / 2, my = (ly + ey) / 2;
       // keep the heat tag fully off the leader: above-right of a descending line, below-right of an ascending one
       const desc = (ey - ly) * (ex - lx) >= 0;
-      this._text(ctx, ((tk.h ?? 0.5) * 100).toFixed(4), mx + 9, desc ? my - 8 : my + 14, 0.9 * k);
+      this._text(ctx, tierFor((tk.h ?? 0.5) * 100).short, mx + 9, desc ? my - 8 : my + 14, 0.9 * k);
     }
   }
 
@@ -786,7 +824,7 @@ export class ThermalMap {
         boxes.push(box);
         if (local > 0.3 && dimA === 1) {
           labels.push(isOwn
-            ? { id: 'own', kind: 'own', l1: `YOUR TAKE  ${(st.take.heatPercentile ?? 50).toFixed(1)}°`, l2: `${fmtCoord(st.take.x)}  ${fmtCoord(st.take.y)}`, anchor: box, alpha: clamp((local - 0.3) / 0.4, 0, 1), rings: [0, 12, 26, 44, 66, 92, 124] }
+            ? { id: 'own', kind: 'own', l1: `YOUR TAKE  ·  ${tierFor(standOut(st.take), { own: true }).short}`, l2: `${fmtCoord(st.take.x)}  ${fmtCoord(st.take.y)}`, anchor: box, alpha: clamp((local - 0.3) / 0.4, 0, 1), rings: [0, 12, 26, 44, 66, 92, 124] }
             : { id: `v${k}`, kind: 'vote', l1: `${String(k).padStart(2, '0')}  ${st.vote === 'agree' ? 'AGREE' : 'DISAGREE'}`, l2: fmtCoord(st.take.x), anchor: box, alpha: clamp((local - 0.3) / 0.4, 0, 1) });
         }
         if (!isOwn && local >= 1) lines.push({ ax: bx, ay: by, bx: tx, by: ty, a: 0.5 * dimA, dash: st.vote === 'agree' ? null : [2, 3] });
@@ -870,7 +908,7 @@ export class ThermalMap {
     const boxes = [{ x: x - half, y: y - half, w: half * 2, h: half * 2 }];
     const labels = [];
     // neighbours: small boxes + dashed tethers, labelled with their real crowd agree %
-    L.neighbors.slice(0, 3).forEach((n, i) => {
+    (this.mode === 'explore' ? [] : L.neighbors.slice(0, 3)).forEach((n, i) => {
       const nt = this.byId?.get(n.id) || n;
       const [nx, ny] = this.w2s(nt.x, nt.y);
       const a = clamp(k * 1.4 - 0.25 - i * 0.12, 0, 1);
@@ -881,7 +919,7 @@ export class ThermalMap {
         this._box(ctx, nx, ny, 9, { alpha: a, ticks: false });
         boxes.push({ x: nx - 10, y: ny - 10, w: 20, h: 20 });
       } else { ctx.globalAlpha = a; ctx.fillStyle = '#fff'; ctx.fillRect(Math.round(nx) - 2, Math.round(ny) - 2, 4, 4); ctx.globalAlpha = 1; }
-      const pct = n.agreePct == null ? '—' : `${Math.round(n.agreePct)}% AGREE`;
+      const pct = tierFor(standOut(nt)).short;
       labels.push({ id: `n${i}`, kind: 'vote', l1: `${String(i + 1).padStart(2, '0')}  NEAR`, l2: pct, anchor: { x: nx - 9, y: ny - 9, w: 18, h: 18 }, alpha: a, optional: true });
     });
     // crosshair hairlines out from the target box
@@ -903,9 +941,9 @@ export class ThermalMap {
     ctx.moveTo(ix + iw, iy + iw - c); ctx.lineTo(ix + iw, iy + iw); ctx.lineTo(ix + iw - c, iy + iw);
     ctx.moveTo(ix + c, iy + iw); ctx.lineTo(ix, iy + iw); ctx.lineTo(ix, iy + iw - c);
     ctx.stroke();
-    ctx.fillStyle = '#fff'; ctx.fillRect(Math.round(x) - 1, Math.round(y) - 1, 3, 3);
+    ctx.fillStyle = ACCENT; ctx.beginPath(); ctx.arc(x, y, 3.5, 0, Math.PI * 2); ctx.fill();
     ctx.globalAlpha = 1;
-    labels.unshift({ id: 'own', kind: 'own', l1: `YOUR TAKE  ${(tk.heatPercentile ?? 50).toFixed(1)}°`, l2: `X ${fmtCoord(tk.x)}  Y ${fmtCoord(tk.y)}`, anchor: boxes[0], alpha: k, rings: [0, 12, 26, 44, 66, 92] });
+    labels.unshift({ id: 'own', kind: 'own', l1: `${tk.kind === 'user' || this.mode === 'landed' ? 'YOUR TAKE' : 'THIS TAKE'}  ·  ${tierFor(standOut(tk), { own: true }).short}`, l2: `X ${fmtCoord(tk.x)}  Y ${fmtCoord(tk.y)}`, anchor: boxes[0], alpha: k, rings: [0, 12, 26, 44, 66, 92] });
     for (const lb of labels) this._measureLabel(ctx, lb);
     const placed = layoutLabels(labels, {
       obstacles: boxes.map((b) => ({ x: b.x - 3, y: b.y - 3, w: b.w + 6, h: b.h + 6 })),
@@ -927,10 +965,43 @@ export class ThermalMap {
     ctx.fillStyle = '#fff'; ctx.fillRect(Math.round(x) - 1, Math.round(y) - 1, 3, 3);
   }
 
+  // The target box glides from the cursor onto the nearest take, so it is obvious when you're on one.
   _drawHoverBox(ctx) {
     const tk = this.hover;
-    if (!tk) return;
+    if (!tk) { this.snap = null; this.canvas.style.cursor = ''; return; }
     const [x, y] = this.w2s(tk.x, tk.y);
-    this._box(ctx, x, y, 12, { label: `${fmtCoord(tk.x)}  ${fmtCoord(tk.y)}` });
+    if (!this.snap || this.snap.id !== tk.id) this.snap = { id: tk.id, x: this.pointer?.x ?? x, y: this.pointer?.y ?? y, since: performance.now() };
+    this.snap.x += (x - this.snap.x) * 0.32; this.snap.y += (y - this.snap.y) * 0.32;
+    const k = ease(clamp((performance.now() - this.snap.since) / 260, 0, 1));
+    if (this.pointers.size === 0) this.canvas.style.cursor = 'pointer';
+    ctx.globalAlpha = 0.5 * k; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1;
+    if (this.pointer) { ctx.beginPath(); ctx.moveTo(this.pointer.x, this.pointer.y); ctx.lineTo(this.snap.x, this.snap.y); ctx.stroke(); }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = tk.kind === 'user' ? ACCENT : '#fff';
+    ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fill();
+    this._box(ctx, this.snap.x, this.snap.y, 8 + 5 * k, { label: tierFor(tk.h * 100).short, alpha: 0.4 + 0.6 * k });
+  }
+
+  _drawTopics(ctx, now) {
+    if (!this.topics?.length || !['intro', 'explore', 'landed', 'drop', 'placing'].includes(this.mode)) return;
+    const a = clamp((3 - this.view.zoom) / 0.8, 0, 1);
+    if (a <= 0) return;
+    ctx.font = SANS_CAPS_B; ctx.letterSpacing = '2.5px';
+    const labels = this.topics.map((t) => {
+      const [x, y] = this.w2s(t.x, t.y);
+      const w = Math.ceil(ctx.measureText(t.label).width) + 10;
+      return { id: t.key, t, w, h: 16, anchor: { x: x - w / 2, y: y - 8, w, h: 16 }, optional: true, rings: [0, 10] };
+    });
+    ctx.letterSpacing = '0px';
+    const placed = layoutLabels(labels, { avoid: this._avoidRects(now), bounds: { x: 6, y: 50, w: this.w - 12, h: this.h - 100 }, margin: 8 });
+    for (const P of placed) {
+      const r = P.rect;
+      ctx.globalAlpha = a * 0.72; ctx.fillStyle = BG; ctx.fillRect(r.x, r.y, r.w, r.h);
+      ctx.globalAlpha = a * 0.9; ctx.fillStyle = '#fff';
+      ctx.font = SANS_CAPS_B; ctx.letterSpacing = '2.5px';
+      ctx.fillText(P.t.label, r.x + 6, r.y + 11.5);
+      ctx.letterSpacing = '0px';
+    }
+    ctx.globalAlpha = 1;
   }
 }

@@ -8,6 +8,7 @@ import { hasOpenAI, openaiModerate, openaiEmbed, OPENAI_SOURCE, EMBED_MODEL, EMB
 import { store, storageStatus, firebaseConfigured } from './store.mjs';
 import { getRuntimeUserTestTakes } from './usertest.mjs';
 import { curateWarmup } from './warmup.mjs';
+import { TOPICS } from './standout.mjs';
 
 export const MAX_LEN = 140;
 export const MIN_LEN = 6;
@@ -54,7 +55,7 @@ async function gather() {
   const { seeds } = loadSeeds();
   const [state, runtimeUT] = await Promise.all([store.getState(), getRuntimeUserTestTakes()]);
   const seedOut = seeds.map((s) => withCounts({ ...publicSeed(s), source: s.source || 'seed' }, state.votes));
-  const visitors = state.takes.map((t) => withCounts({ id: t.id, text: t.text, x: t.x, y: t.y, heatPercentile: t.heatPercentile, createdAt: t.createdAt, kind: 'user', source: 'visitor', agreeCount: 0, disagreeCount: 0 }, state.votes));
+  const visitors = state.takes.map((t) => withCounts({ id: t.id, text: t.text, x: t.x, y: t.y, heatPercentile: t.heatPercentile, createdAt: t.createdAt, topic: t.topic || null, kind: 'user', source: 'visitor', agreeCount: 0, disagreeCount: 0 }, state.votes));
   const userTest = runtimeUT.map((t) => withCounts(t, state.votes));
   return { seedOut, visitors, userTest, rawTakes: state.takes };
 }
@@ -190,6 +191,7 @@ export async function place(body, { persist = true } = {}) {
     createdAt: Date.now(),
     embeddingSource: space.source,
     prediction,
+    topic: Object.hasOwn(TOPICS, body?.topic) ? body.topic : null,
     neighbors: p.neighbors.slice(0, 3).map((n) => ({ id: seeds[n.index].id, similarity: Number(n.similarity.toFixed(4)) }))
   };
   if (persist) await store.addTake(take);
