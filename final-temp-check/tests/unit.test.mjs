@@ -355,3 +355,28 @@ test('place() stores the prediction + neighbours; getTake() returns live votes a
   assert.equal((await getTake('../etc/passwd')).status, 400);
   assert.equal((await getTake('s001')).status, 200, 'seeds resolve too');
 });
+
+// ---------- blend in / stand out vocabulary ----------
+import { standOut, tierFor, predictionLine, nearbyCount, PREDICT, TOO_CLEVER_AT } from '../lib/standout.mjs';
+
+test('standOut: map rarity before votes, crowd once there are enough, blended in between', () => {
+  assert.equal(standOut({ heatPercentile: 80 }), 80);
+  assert.equal(standOut({ heatPercentile: 80, agreeCount: 9, disagreeCount: 1, agreePct: 90 }), 10);
+  const mid = standOut({ heatPercentile: 80, agreeCount: 2, disagreeCount: 0, agreePct: 100 });
+  assert.ok(mid > 0 && mid < 80, 'two votes pull it part of the way');
+});
+
+test('tiers: four named tiers, Too clever only for your own very rare take', () => {
+  assert.deepEqual([5, 30, 60, 90].map((s) => tierFor(s).key), ['sheep', 'flock', 'odd', 'swan']);
+  assert.equal(tierFor(99).key, 'swan');
+  assert.equal(tierFor(TOO_CLEVER_AT, { own: true }).key, 'clever');
+  assert.equal(tierFor(90, { own: true }).key, 'swan');
+});
+
+test('prediction line and nearby count', () => {
+  assert.match(predictionLine(PREDICT.stand, 80), /stand out\. It does/);
+  assert.match(predictionLine(PREDICT.blend, 80), /stands out/);
+  assert.equal(predictionLine(null, 50), null);
+  const takes = [{ id: 'a', x: 0, y: 0 }, { id: 'b', x: 0.05, y: 0 }, { id: 'c', x: 0.5, y: 0 }];
+  assert.equal(nearbyCount(takes[0], takes), 1);
+});
