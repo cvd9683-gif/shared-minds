@@ -524,7 +524,7 @@ export default function TempCheck() {
                   <button onClick={() => openTake(t.id)}>
                     <span className="mine-text">{t.text}</span>
                     <span className="mine-meta mono">
-                      <b className={`tier-${tier.key}`}>{tier.short}</b>
+                      <b className={`tier-${tier.key}`}>{(t.votes ?? votesOf(t)) < VOTES_FOR_CROWD ? `LEANING ${tier.short}` : tier.short}</b>
                       <span>{t.votes ? `${t.votes} ${t.votes === 1 ? 'VOTE' : 'VOTES'} · ${t.agreeCount} AGREED` : 'NO VOTES YET'}</span>
                       {newBy[t.id] ? <em>+{newBy[t.id]} NEW</em> : null}
                     </span>
