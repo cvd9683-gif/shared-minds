@@ -16,6 +16,7 @@ const G = 256;          // field grid resolution
 const B = 1.32;         // field world half-extent
 const SIGMA = 0.072;    // splat radius (world)
 const SIGMA_B = 0.03;   // bloom look: tight splat so heat only blooms right around real takes
+const SIGMA_W = 0.05;   // weather look: smooth temperature field around the takes (canvas Shape 1)
 const DOT_PX = 6.2;     // target fine-dot pitch on screen at zoom 1 (css px)
 const MONO = '10px "IBM Plex Mono", "JetBrains Mono", ui-monospace, Menlo, monospace';
 const MONO_S = '9px "IBM Plex Mono", "JetBrains Mono", ui-monospace, Menlo, monospace';
@@ -65,6 +66,8 @@ export class ThermalMap {
     this.heat = new Float32Array(G * G);
     this.densB = new Float32Array(G * G);
     this.heatB = new Float32Array(G * G);
+    this.densW = new Float32Array(G * G);
+    this.heatW = new Float32Array(G * G);
     this.focus = null; this.leader = null; this.own = null;
     this.path = null; this.pathStart = 0; this.pathDone = true;
     this.hover = null; this.pointer = null; this.pinned = null;
@@ -215,6 +218,27 @@ export class ThermalMap {
       }
     }
     for (let i = 0; i < dens.length; i++) heat[i] = dens[i] > 1e-6 ? heat[i] / dens[i] : 0.5;
+    this._buildWeather();
+  }
+
+  // Weather look (canvas Shape 1): a smooth temperature field, the weighted average of nearby
+  // takes' own temperatures, drawn as an even grid of dots. Each take sits on top as a crisp point.
+  _buildWeather() {
+    const dens = this.densW.fill(0), heat = this.heatW.fill(0);
+    const cell = (2 * B) / G, rad = Math.ceil((SIGMA_W * 3) / cell), inv = 1 / (2 * SIGMA_W * SIGMA_W);
+    for (const t of this.takes) {
+      const ix = Math.round((t.x + B) / cell), iy = Math.round((t.y + B) / cell);
+      for (let j = Math.max(0, iy - rad); j <= Math.min(G - 1, iy + rad); j++) {
+        const wy = j * cell - B;
+        for (let i = Math.max(0, ix - rad); i <= Math.min(G - 1, ix + rad); i++) {
+          const wx = i * cell - B;
+          const k = Math.exp(-((wx - t.x) ** 2 + (wy - t.y) ** 2) * inv);
+          dens[j * G + i] += k;
+          heat[j * G + i] += k * t.h;
+        }
+      }
+    }
+    for (let i = 0; i < dens.length; i++) heat[i] = dens[i] > 1e-6 ? heat[i] / dens[i] : 0.5;
   }
 
   _sample(x, y, d = this.dens, h = this.heat) {
@@ -233,6 +257,11 @@ export class ThermalMap {
   // The field is sampled through a domain warp so cluster edges come out ragged and
   // organic (like a halftone thermal print), not concentric rings.
   temp(x, y, i, j) {
+    if (currentLook() === 'weather') {
+      const s = this._sample(x, y, this.densW, this.heatW);
+      if (!s || s[0] < 0.2) return -1;
+      return clamp(s[1], 0, 1);
+    }
     if (currentLook() === 'bloom') {
       const s = this._sample(x, y, this.densB, this.heatB);
       if (!s) return -1;
@@ -295,7 +324,7 @@ export class ThermalMap {
     }
     const tierAt = (gi, gj) => T[(gj - j0) * ni + (gi - i0)];
     const paths = TIERS.map(() => new Path2D());
-    const bloom = currentLook() === 'bloom', empty = new Path2D();
+    const bloom = currentLook() === 'bloom', weather = currentLook() === 'weather', empty = new Path2D();
     const ox = this.w / 2 - v.cx * s, oy = this.h / 2 - v.cy * s;
     const DX = [], DY = [], DR = [], DK = [];
     const dot = (k, cx, cy, r) => {
@@ -305,6 +334,11 @@ export class ThermalMap {
     };
     for (let gj = j0; gj <= j1; gj++) {
       for (let gi = i0; gi <= i1; gi++) {
+        if (weather) { // even grid: one same-size dot per lattice point, coloured by the field
+          const t = tierAt(gi, gj);
+          if (t >= 0) dot(t, gi * f * s + ox, gj * f * s + oy, 0.21 * fpx);
+          continue;
+        }
         const a4i = gi - mod(gi, 4), a4j = gj - mod(gj, 4);
         const t4 = tierAt(a4i, a4j);
         if (t4 === 0) {
@@ -327,7 +361,9 @@ export class ThermalMap {
       }
     }
     if (bloom) { ctx.fillStyle = 'rgba(244,244,241,0.06)'; ctx.fill(empty); }
+    if (weather) ctx.globalAlpha = 0.6;
     TIERS.forEach((tier, k) => { ctx.fillStyle = tier.color; ctx.fill(paths[k]); });
+    ctx.globalAlpha = 1;
     this.dots = { x: Float32Array.from(DX), y: Float32Array.from(DY), r: Float32Array.from(DR), k: Uint8Array.from(DK), n: DX.length };
     this.ambPaths = null;
     this.layerView = v;
@@ -572,7 +608,7 @@ export class ThermalMap {
     this._drawNodes(ctx);
     this._drawTopics(ctx, now);
     this._drawRings(ctx, t);
-    if (this.pointer && this.pointers.size === 0) this._drawHoverPixels(ctx, t);
+    if (this.pointer && this.pointers.size === 0 && currentLook() !== 'weather') this._drawHoverPixels(ctx, t);
     this._drawFocus(ctx, now);
     this._drawPath(ctx, now);
     this._drawLanding(ctx, now);
@@ -665,6 +701,12 @@ export class ThermalMap {
         if (tk.mine) continue;
         const [x, y] = this.w2s(tk.x, tk.y);
         if (x < -8 || y < -8 || x > this.w + 8 || y > this.h + 8) continue;
+        if (currentLook() === 'weather') {
+          ctx.globalAlpha = 1 - vis;
+          ctx.fillStyle = BG; ctx.beginPath(); ctx.arc(x, y, 3.9, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = heatColor(tk.h); ctx.beginPath(); ctx.arc(x, y, 2.6, 0, Math.PI * 2); ctx.fill();
+          continue;
+        }
         if (currentLook() === 'bloom') {
           ctx.globalAlpha = 1 - vis;
           ctx.fillStyle = BG; ctx.beginPath(); ctx.arc(x, y, 2.6, 0, Math.PI * 2); ctx.fill();
