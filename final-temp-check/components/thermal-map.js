@@ -16,7 +16,7 @@ const G = 256;          // field grid resolution
 const B = 1.32;         // field world half-extent
 const SIGMA = 0.072;    // splat radius (world)
 const SIGMA_B = 0.03;   // bloom look: tight splat so heat only blooms right around real takes
-const SIGMA_W = 0.05;   // weather look: smooth temperature field around the takes (canvas Shape 1)
+const SIGMA_W = 0.075;  // weather look: smooth temperature field around the takes (canvas Shape 1)
 const DOT_PX = 6.2;     // target fine-dot pitch on screen at zoom 1 (css px)
 const MONO = '10px "IBM Plex Mono", "JetBrains Mono", ui-monospace, Menlo, monospace';
 const MONO_S = '9px "IBM Plex Mono", "JetBrains Mono", ui-monospace, Menlo, monospace';
@@ -259,7 +259,7 @@ export class ThermalMap {
   temp(x, y, i, j) {
     if (currentLook() === 'weather') {
       const s = this._sample(x, y, this.densW, this.heatW);
-      if (!s || s[0] < 0.2) return -1;
+      if (!s || s[0] < 0.15) return -1;
       return clamp(s[1], 0, 1);
     }
     if (currentLook() === 'bloom') {

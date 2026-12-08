@@ -90,7 +90,50 @@ const coords = umap.fit(vecs.map((v) => Array.from(v)));
 const med = (arr) => { const s = [...arr].sort((a, b) => a - b); return s[s.length >> 1]; };
 const mx = med(coords.map((c) => c[0])), my = med(coords.map((c) => c[1]));
 let r = 0; for (const [x, y] of coords) r = Math.max(r, Math.abs(x - mx), Math.abs(y - my));
-const norm = coords.map(([x, y]) => [((x - mx) / r) * 0.95, ((y - my) / r) * 0.95]);
+const umapNorm = coords.map(([x, y]) => [((x - mx) / r) * 0.95, ((y - my) / r) * 0.95]);
+const norm = packTopics(rows, umapNorm);
+
+// Topic regions packed into one connected blob. Each topic is a disc sized by how many takes
+// it has; discs start at their UMAP centroid (so neighbouring topics stay neighbours), then are
+// pulled together and pushed apart until they touch without overlapping. Inside each disc, takes
+// keep their UMAP arrangement, so similar wording still sits together.
+function packTopics(rows, pts) {
+  const groups = new Map();
+  rows.forEach((row, i) => { const k = row.topic || 'other'; (groups.get(k) || groups.set(k, []).get(k)).push(i); });
+  const discs = [...groups].map(([key, idx]) => {
+    const cx = idx.reduce((a, i) => a + pts[i][0], 0) / idx.length, cy = idx.reduce((a, i) => a + pts[i][1], 0) / idx.length;
+    return { key, idx, cx, cy, x: cx, y: cy, r: Math.sqrt(idx.length) };
+  });
+  for (let it = 0; it < 600; it++) {
+    for (const d of discs) { d.x *= 0.985; d.y *= 0.985; } // gravity toward the middle
+    for (let a = 0; a < discs.length; a++) for (let b = a + 1; b < discs.length; b++) {
+      const A = discs[a], Bd = discs[b], dx = Bd.x - A.x, dy = Bd.y - A.y, dist = Math.hypot(dx, dy) || 1e-6;
+      const need = (A.r + Bd.r) * 1.02;
+      if (dist < need) {
+        const push = (need - dist) / 2, ux = dx / dist, uy = dy / dist;
+        A.x -= ux * push; A.y -= uy * push; Bd.x += ux * push; Bd.y += uy * push;
+      }
+    }
+  }
+  const out = new Array(pts.length);
+  for (const d of discs) {
+    const off = d.idx.map((i) => [pts[i][0] - d.cx, pts[i][1] - d.cy]);
+    const radii = off.map(([x, y]) => Math.hypot(x, y)).sort((a, b) => a - b);
+    const spread = radii[Math.floor(radii.length * 0.9)] || 1;
+    d.idx.forEach((i, k) => {
+      let [ox, oy] = off[k];
+      ox = (ox / spread) * d.r * 0.85; oy = (oy / spread) * d.r * 0.85;
+      const m = Math.hypot(ox, oy);
+      if (m > d.r * 0.95) { ox *= (d.r * 0.95) / m; oy *= (d.r * 0.95) / m; }
+      out[i] = [d.x + ox, d.y + oy];
+    });
+  }
+  let ext = 0; for (const [x, y] of out) ext = Math.max(ext, Math.abs(x), Math.abs(y));
+  const cx = (Math.max(...out.map((p) => p[0])) + Math.min(...out.map((p) => p[0]))) / 2;
+  const cy = (Math.max(...out.map((p) => p[1])) + Math.min(...out.map((p) => p[1]))) / 2;
+  ext = 0; for (const [x, y] of out) ext = Math.max(ext, Math.abs(x - cx), Math.abs(y - cy));
+  return out.map(([x, y]) => [((x - cx) / ext) * 0.95, ((y - cy) / ext) * 0.95]);
+}
 
 const loo = leaveOneOutScores(vecs, DEFAULTS.k);
 const sorted = [...loo].sort((a, b) => a - b);
@@ -127,6 +170,7 @@ const out = {
     dims: EMBED_DIMS,
     embeddingFormat: 'base64 little-endian Float32Array, L2-normalised',
     umap: { nNeighbors: 12, minDist: 0.18, metric: 'cosine', randomSeed: UMAP_SEED, library: 'umap-js' },
+    layout: 'topic regions packed into one blob; UMAP arrangement kept inside each topic',
     k: DEFAULTS.k,
     looScoresSorted: sorted.map((s) => Number(s.toFixed(6))),
     count: seeds.length
