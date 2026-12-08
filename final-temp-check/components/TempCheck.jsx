@@ -2,9 +2,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ThermalMap, fmtCoord } from './thermal-map.js';
 import { computePath } from '../lib/path.mjs';
-import { heatColor } from './palette.js';
+import { heatColor, setLook } from './palette.js';
 import { RUN_KEY, serializeRun, parseRun } from '../lib/temperature.mjs';
-import { TIERS, VOTES_FOR_CROWD, PREDICT, TOPICS, TOPIC_KEYS, PROMPT_EXAMPLES, standOut, tierFor, tierIndexOf, predictionLine, nearbyCount, votesOf } from '../lib/standout.mjs';
+import { TIERS, TOO_CLEVER, VOTES_FOR_CROWD, PREDICT, TOPICS, TOPIC_KEYS, PROMPT_EXAMPLES, standOut, tierFor, predictionLine, nearbyCount, votesOf } from '../lib/standout.mjs';
 import Legend from './Legend.jsx';
 
 const MAX_LEN = 140;
@@ -38,35 +38,52 @@ function useCountUp(target, ms = 900, delay = 0) {
   return v;
 }
 
-// The room: one dot per voter (scaled to 40 when there are more). Dots that agree fill in;
-// a take most people agree with fills the room and blends in, a rare one leaves it dark.
-function Flock({ agree, total, youAgreed }) {
-  const n = Math.max(1, Math.min(total, 40));
-  const on = total ? Math.round((agree / total) * n) : 0;
-  const you = youAgreed ? Math.max(0, on - 1) : n - 1;
-  const step = Math.min(22, 760 / Math.max(1, on));
+// The thermometer: the mercury springs up to the take's reading and each tier lights as it
+// passes. Your own take can go off the scale (the joke tier): it overshoots and the glass cracks.
+const reducedMotion = () => typeof window !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+function Thermometer({ value, broke = false, delay = 250 }) {
+  const target = broke ? 114 : Math.max(0, Math.min(100, value));
+  const [lvl, setLvl] = useState(0);
+  useEffect(() => {
+    if (reducedMotion()) { setLvl(target); return; }
+    let raf, t0, x = 0, v = 0;
+    const tick = (now) => {
+      t0 ??= now;
+      if (now - t0 > delay) {
+        v = (v + (target - x) * 0.022) * (broke ? 0.9 : 0.86);
+        x += v;
+        if (Math.abs(v) < 0.01 && Math.abs(target - x) < 0.05) { setLvl(target); return; }
+        setLvl(x);
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [target, broke, delay]);
+  const shown = Math.max(0, Math.min(100, lvl));
+  const cracked = broke && lvl >= 100;
+  const tier = cracked ? TOO_CLEVER : tierFor(shown);
   return (
-    <div className="flock" aria-hidden="true">
-      {Array.from({ length: n }, (_, i) => (
-        <i key={i} className={`${i < on ? 'on' : ''}${i === you ? ' you' : ''}`} style={{ '--d': `${i < on ? i * step : 0}ms` }} />
-      ))}
-    </div>
-  );
-}
-
-// Named tier with the ladder underneath, so the scale teaches itself.
-function Tier({ tier, own = false }) {
-  const idx = tierIndexOf(tier);
-  const steps = tier.key === 'clever' ? [...TIERS, tier] : TIERS;
-  return (
-    <div className={`tier tier-${tier.key}${own ? ' own' : ''}`}>
-      <div className="tier-name">{tier.name}</div>
-      <ol className="ladder" aria-label="From blends in to stands out">
-        {steps.map((t, i) => {
-          const active = t.key === tier.key || (tier.key !== 'clever' && i === idx);
-          return <li key={t.key} className={active ? 'on' : ''}><i /><span>{t.short}</span></li>;
-        })}
+    <div className={`thermo tier-${tier.key}${cracked ? ' cracked' : ''}`} style={{ '--lvl': shown / 100 }}>
+      <div className="thermo-glass" aria-hidden="true">
+        <div className="thermo-tube"><i className="thermo-fill" /></div>
+        <div className="thermo-bulb" />
+        {cracked && (
+          <>
+            <svg className="thermo-crack" viewBox="0 0 40 30"><path d="M20 22 L14 12 L16 6 M20 22 L25 14 L23 7 L27 2 M20 22 L9 18 M20 22 L32 19" /></svg>
+            <div className="thermo-spray">{Array.from({ length: 12 }, (_, i) => <i key={i} style={{ '--a': `${-150 + i * 10}deg`, '--d': `${(i % 4) * 40}ms` }} />)}</div>
+          </>
+        )}
+      </div>
+      <ol className="thermo-scale" aria-hidden="true">
+        {TIERS.map((t) => (
+          <li key={t.key} className={`tier-${t.key}${shown >= t.min && lvl > 0.5 ? ' on' : ''}${t.key === tier.key ? ' here' : ''}`} style={{ bottom: `${t.min + 12.5}%` }}>{t.short}</li>
+        ))}
       </ol>
+      <div className="thermo-read" role="img" aria-label={`${Math.round(Math.min(100, target))} degrees: ${broke ? TOO_CLEVER.name : tierFor(target).name}`}>
+        <b className="mono">{Math.round(shown)}<span>°</span></b>
+        <div className="tier-name">{tier.name}</div>
+      </div>
     </div>
   );
 }
@@ -76,11 +93,8 @@ function VoteReveal({ reveal, last, onNext }) {
   const few = reveal.total < VOTES_FOR_CROWD;
   return (
     <div className="reveal" aria-live="polite">
-      <div className="reveal-count">
-        <Flock agree={reveal.agreeCount} total={reveal.total} youAgreed={reveal.choice === 'agree'} />
-        <p className="count-line"><b className="mono">{shown}</b> of {reveal.total} agreed{reveal.choice === 'agree' ? ', including you.' : '. You didn’t.'}</p>
-      </div>
-      <div className="stagger s1"><Tier tier={reveal.tier} /></div>
+      <Thermometer value={reveal.standOut} />
+      <p className="count-line stagger s1"><b className="mono">{shown}</b> of {reveal.total} agreed{reveal.choice === 'agree' ? ', including you.' : '. You didn’t.'}</p>
       <p className="tier-line stagger s2">{few ? `Early read, only ${reveal.total} ${reveal.total === 1 ? 'vote' : 'votes'} so far. ` : ''}{reveal.tier.vote}</p>
       <button className="btn primary wide stagger s3" onClick={onNext} autoFocus>{last ? 'Add your own' : 'Next take'}<span className="arrow">→</span></button>
     </div>
@@ -248,6 +262,7 @@ export default function TempCheck() {
 
   // ---- map ----
   useEffect(() => {
+    setLook(new URLSearchParams(window.location.search).get('look'));
     const m = new ThermalMap(canvasRef.current, {
       onHover: (h) => setHover(h),
       onPointerWorld: (x, y, z, heat) => {
@@ -461,12 +476,12 @@ export default function TempCheck() {
 
   return (
     <main className={`tc phase-${phase}${pathOn ? ' path-on' : ''}`}>
-      <canvas ref={canvasRef} className="map" aria-label="Map of anonymous hot takes, grouped by topic. Takes many people share blend in; rare ones stand out. Drag to pan, scroll or pinch to zoom." />
+      <canvas ref={canvasRef} className="map" aria-label="Heat map of anonymous hot takes, grouped by topic. Takes most people share run cool; takes almost nobody shares run hot. Drag to pan, scroll or pinch to zoom." />
 
       <header className="chrome-top">
         <div className="brand">
           <span className="wordmark">TEMP CHECK</span>
-          <span className="tagline">Do your opinions blend in or stand out?</span>
+          <span className="tagline">How hot are your takes, really?</span>
         </div>
         <ol className="steps">
           {['VOTE', 'ADD YOURS', 'WHERE YOU LAND'].map((s, i) => (
@@ -478,12 +493,12 @@ export default function TempCheck() {
       {phase === 'intro' && (
         <section className="panel intro" ref={panelRef}>
           <div className="eyebrow"><span>TEMP CHECK</span><span className="mono">{takeCount ? `${takeCount} TAKES` : 'LOADING'}</span></div>
-          <h1>Do you blend in or stand out?</h1>
-          <p className="lede">Every mark on this map is an anonymous opinion, grouped by topic. The ones lots of people share fade into the crowd. The ones almost nobody shares stand out.</p>
+          <h1>How hot is your take?</h1>
+          <p className="lede">Every point on this map is an anonymous opinion, grouped by topic. Takes most people already share run room temperature. Takes almost nobody shares run scorching.</p>
           <ul className="howto mono">
             <li><span>01</span>Agree or disagree with 6 takes</li>
             <li><span>02</span>Add one opinion of your own</li>
-            <li><span>03</span>See if it blends in or stands out, and check back on its votes</li>
+            <li><span>03</span>Take its temperature, and check back as the votes come in</li>
           </ul>
           {loadError && <p className="error">Could not load the map ({loadError}). <button className="link" onClick={load}>Retry</button></p>}
           <button className="btn primary wide" disabled={!data || starting} onClick={begin}>Begin<span className="arrow">→</span></button>
@@ -536,7 +551,7 @@ export default function TempCheck() {
                 <button className="btn" disabled={voting} onClick={() => castVote('agree')}>Agree</button>
                 <button className="btn" disabled={voting} onClick={() => castVote('disagree')}>Disagree</button>
               </div>
-              <p className="blind-note mono">THEN SEE IF IT BLENDS IN OR STANDS OUT</p>
+              <p className="blind-note mono">THEN TAKE ITS TEMPERATURE</p>
             </>
           ) : (
             <VoteReveal reveal={reveal} last={idx >= warmup.length - 1} onNext={next} />
@@ -566,10 +581,10 @@ export default function TempCheck() {
           <blockquote className="take-text own">{draft.trim()}</blockquote>
           {phase === 'drop' ? (
             <>
-              <h2>Will it blend in or stand out?</h2>
+              <h2>How hot will it run?</h2>
               <div className="choice tall" role="group" aria-label="Your prediction">
-                <button className="btn" onClick={() => submitTake('blend')}><span className="swatch-dot blend" />Blend in</button>
-                <button className="btn" onClick={() => submitTake('stand')}><span className="swatch-dot stand" />Stand out</button>
+                <button className="btn" onClick={() => submitTake('blend')}><span className="swatch-dot blend" />Cool</button>
+                <button className="btn" onClick={() => submitTake('stand')}><span className="swatch-dot stand" />Hot</button>
               </div>
             </>
           ) : (
@@ -577,7 +592,7 @@ export default function TempCheck() {
               <div><span>KEEPING IT ANONYMOUS</span><i /></div>
               <div><span>READING IT</span><i /></div>
               <div><span>FINDING ITS NEIGHBOURS</span><i /></div>
-              <div><span>BLEND IN OR STAND OUT</span><i /></div>
+              <div><span>TAKING ITS TEMPERATURE</span><i /></div>
             </div>
           )}
         </section>
@@ -599,7 +614,7 @@ export default function TempCheck() {
           {focusTake && (
             <>
               <blockquote className="take-text own">{focusTake.text}</blockquote>
-              <div className="stagger s1"><Tier tier={ownTier} own={owner} /></div>
+              <Thermometer key={focusTake.id} value={ownS} broke={ownTier.key === 'clever'} />
               <p className="count-line stagger s2">{countLine}</p>
               <p className="tier-line stagger s2">{owner ? ownTier.own : ownTier.vote}</p>
               {myPrediction != null && <p className="tier-line dimtext stagger s3">{predictionLine(myPrediction, ownS)}</p>}

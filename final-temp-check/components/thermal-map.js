@@ -8,13 +8,14 @@
 //   live thermal camera while the base layer stays cached (crisp vector dots, no blur).
 // - Overlay (every frame): take nodes, target rings, focus box, white path trace, hover pixels
 //   tinted by the real field temperature under the cursor, landing target box.
-import { BG, ACCENT, TIERS, HOT_TINT, tierIndex, heatColor } from './palette.js';
+import { BG, ACCENT, TIERS, HOT_TINT, tierIndex, heatColor, currentLook } from './palette.js';
 import { standOut, tierFor, TOPICS } from '../lib/standout.mjs';
 import { layoutLabels, leaderSegment } from './labels.js';
 
 const G = 256;          // field grid resolution
 const B = 1.32;         // field world half-extent
 const SIGMA = 0.072;    // splat radius (world)
+const SIGMA_B = 0.03;   // bloom look: tight splat so heat only blooms right around real takes
 const DOT_PX = 6.2;     // target fine-dot pitch on screen at zoom 1 (css px)
 const MONO = '10px "IBM Plex Mono", "JetBrains Mono", ui-monospace, Menlo, monospace';
 const MONO_S = '9px "IBM Plex Mono", "JetBrains Mono", ui-monospace, Menlo, monospace';
@@ -62,6 +63,8 @@ export class ThermalMap {
     this.takes = [];
     this.dens = new Float32Array(G * G);
     this.heat = new Float32Array(G * G);
+    this.densB = new Float32Array(G * G);
+    this.heatB = new Float32Array(G * G);
     this.focus = null; this.leader = null; this.own = null;
     this.path = null; this.pathStart = 0; this.pathDone = true;
     this.hover = null; this.pointer = null; this.pinned = null;
@@ -181,16 +184,46 @@ export class ThermalMap {
       heat[i] = dens[i] > 1e-6 ? heat[i] / dens[i] : 0.5;
       dens[i] = dens[i] / p;
     }
+    this._buildBloom();
   }
 
-  _sample(x, y) {
+  // Bloom look (canvas Option F): heat is drawn only where takes actually are. Density is the
+  // raw sum of unit splats (1 = one take right here), colour is each take's rank on this map,
+  // so the full range from room temp to scorching always shows up.
+  _buildBloom() {
+    const dens = this.densB.fill(0), heat = this.heatB.fill(0);
+    const cell = (2 * B) / G, rad = Math.ceil((SIGMA_B * 3) / cell), inv = 1 / (2 * SIGMA_B * SIGMA_B);
+    const sorted = this.takes.map((t) => t.h).sort((a, b) => a - b), n = sorted.length;
+    const rank = (v) => {
+      if (n < 2) return v;
+      let lo = 0, hi = n - 1;
+      while (lo < n && sorted[lo] < v) lo++;
+      while (hi > 0 && sorted[hi] > v) hi--;
+      return (lo + hi) / 2 / (n - 1);
+    };
+    for (const t of this.takes) {
+      const r = rank(t.h);
+      const ix = Math.round((t.x + B) / cell), iy = Math.round((t.y + B) / cell);
+      for (let j = Math.max(0, iy - rad); j <= Math.min(G - 1, iy + rad); j++) {
+        const wy = j * cell - B;
+        for (let i = Math.max(0, ix - rad); i <= Math.min(G - 1, ix + rad); i++) {
+          const wx = i * cell - B;
+          const k = Math.exp(-((wx - t.x) ** 2 + (wy - t.y) ** 2) * inv);
+          dens[j * G + i] += k;
+          heat[j * G + i] += k * r;
+        }
+      }
+    }
+    for (let i = 0; i < dens.length; i++) heat[i] = dens[i] > 1e-6 ? heat[i] / dens[i] : 0.5;
+  }
+
+  _sample(x, y, d = this.dens, h = this.heat) {
     const cell = (2 * B) / G;
     const gx = (x + B) / cell, gy = (y + B) / cell;
     const i = Math.floor(gx), j = Math.floor(gy);
     if (i < 0 || j < 0 || i >= G - 1 || j >= G - 1) return null;
     const fx = gx - i, fy = gy - j;
     const k = j * G + i;
-    const d = this.dens, h = this.heat;
     const den = d[k] * (1 - fx) * (1 - fy) + d[k + 1] * fx * (1 - fy) + d[k + G] * (1 - fx) * fy + d[k + G + 1] * fx * fy;
     const he = h[k] * (1 - fx) * (1 - fy) + h[k + 1] * fx * (1 - fy) + h[k + G] * (1 - fx) * fy + h[k + G + 1] * fx * fy;
     return [den, he];
@@ -200,6 +233,15 @@ export class ThermalMap {
   // The field is sampled through a domain warp so cluster edges come out ragged and
   // organic (like a halftone thermal print), not concentric rings.
   temp(x, y, i, j) {
+    if (currentLook() === 'bloom') {
+      const s = this._sample(x, y, this.densB, this.heatB);
+      if (!s) return -1;
+      const [den, he] = s;
+      if (den < 0.14) return -1;
+      // thin, slightly broken edge so blooms fade out like ink rather than a hard disc
+      if (den < 0.45 && hash2(i, j, 9) > (den - 0.14) / 0.31) return -1;
+      return clamp(0.78 * he + 0.22 * (1 - Math.min(1, den / 2.2)), 0, 1);
+    }
     const w1 = vnoise(x * 3.2 + 11.7, y * 3.2 - 4.3, 7) + 0.5 * vnoise(x * 7.1, y * 7.1, 8);
     const w2 = vnoise(x * 3.2 - 8.1, y * 3.2 + 2.9, 9) + 0.5 * vnoise(x * 7.3 + 5, y * 7.3, 10);
     const s = this._sample(x + (w1 - 0.75) * 0.13, y + (w2 - 0.75) * 0.13);
@@ -253,9 +295,11 @@ export class ThermalMap {
     }
     const tierAt = (gi, gj) => T[(gj - j0) * ni + (gi - i0)];
     const paths = TIERS.map(() => new Path2D());
+    const bloom = currentLook() === 'bloom', empty = new Path2D();
     const ox = this.w / 2 - v.cx * s, oy = this.h / 2 - v.cy * s;
     const DX = [], DY = [], DR = [], DK = [];
     const dot = (k, cx, cy, r) => {
+      if (bloom) r *= 0.62; // Option F: smaller dots, more air between them
       paths[k].moveTo(cx + r, cy); paths[k].arc(cx, cy, r, 0, Math.PI * 2);
       DX.push(cx); DY.push(cy); DR.push(r); DK.push(k);
     };
@@ -274,11 +318,15 @@ export class ThermalMap {
           continue;
         }
         let t1 = tierAt(gi, gj);
-        if (t1 < 0) continue;
+        if (t1 < 0) {
+          if (bloom && !mod(gi, 2) && !mod(gj, 2)) { const px = gi * f * s + ox, py = gj * f * s + oy; empty.rect(px - 0.5, py - 0.5, 1, 1); }
+          continue;
+        }
         if (t1 < 2) t1 = 2; // stray coarse-tier sample inside a fine block: draw as ice
         dot(t1, gi * f * s + ox, gj * f * s + oy, TIERS[t1].r * fpx);
       }
     }
+    if (bloom) { ctx.fillStyle = 'rgba(244,244,241,0.06)'; ctx.fill(empty); }
     TIERS.forEach((tier, k) => { ctx.fillStyle = tier.color; ctx.fill(paths[k]); });
     this.dots = { x: Float32Array.from(DX), y: Float32Array.from(DY), r: Float32Array.from(DR), k: Uint8Array.from(DK), n: DX.length };
     this.ambPaths = null;
@@ -617,6 +665,12 @@ export class ThermalMap {
         if (tk.mine) continue;
         const [x, y] = this.w2s(tk.x, tk.y);
         if (x < -8 || y < -8 || x > this.w + 8 || y > this.h + 8) continue;
+        if (currentLook() === 'bloom') {
+          ctx.globalAlpha = 1 - vis;
+          ctx.fillStyle = BG; ctx.beginPath(); ctx.arc(x, y, 2.6, 0, Math.PI * 2); ctx.fill();
+          ctx.fillStyle = tk.h >= 0.5 ? '#fff1d6' : '#d9dbe6'; ctx.beginPath(); ctx.arc(x, y, 1.5, 0, Math.PI * 2); ctx.fill();
+          continue;
+        }
         ctx.globalAlpha = (1 - vis) * (0.35 + tk.h * 0.5);
         ctx.strokeStyle = BG; ctx.lineWidth = 3;
         ctx.beginPath(); ctx.arc(x, y, 2.6, 0, Math.PI * 2); ctx.stroke();

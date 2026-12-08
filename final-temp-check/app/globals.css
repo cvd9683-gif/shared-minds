@@ -252,12 +252,12 @@ form { display: flex; flex-direction: column; gap: 14px; }
 .panel.result .tcompare-nums b { font-size: 36px; }
 .panel.result .row { margin-top: 16px !important; }
 
-/* ---------- blend in / stand out ---------- */
+/* ---------- prediction: cool or hot ---------- */
 .choice.tall .btn { height: 64px; flex-direction: column; gap: 8px; font-size: 14px; }
 .swatch-dot { width: 9px; height: 9px; border-radius: 50%; display: block; }
-.swatch-dot.blend { background: #3a3b41; box-shadow: 0 0 0 3px #232429; }
-.swatch-dot.stand { background: #fff; box-shadow: 0 0 0 3px rgba(255,255,255,0.12); }
-.choice.tall .btn:hover .swatch-dot.stand { box-shadow: 0 0 0 4px rgba(255,255,255,0.2); }
+.swatch-dot.blend { background: #9bb6c9; box-shadow: 0 0 0 3px rgba(155,182,201,0.18); }
+.swatch-dot.stand { background: #d94126; box-shadow: 0 0 0 3px rgba(217,65,38,0.2); }
+.choice.tall .btn:hover .swatch-dot { box-shadow: 0 0 0 4px rgba(244,244,241,0.18); }
 
 .topic { display: inline-flex; align-items: baseline; gap: 6px; background: none; border: 0; border-bottom: 1px solid var(--ink); padding: 0 1px 1px; font: inherit; letter-spacing: inherit; color: var(--ink); cursor: pointer; }
 .topic span { font: 400 0.6em var(--mono); color: var(--ink-3); transition: transform 260ms var(--out), color 160ms; }
@@ -267,36 +267,56 @@ form { display: flex; flex-direction: column; gap: 14px; }
 
 .panel.warm.is-revealed .take-text { font-size: 19px; color: var(--ink-2); transition: font-size 300ms var(--out), color 300ms; }
 .reveal { display: flex; flex-direction: column; gap: 14px; animation: none; }
-.reveal-count { display: flex; flex-direction: column; gap: 10px; padding-top: 14px; border-top: 1px solid var(--line-2); }
-.flock { display: grid; grid-template-columns: repeat(20, 1fr); gap: 5px 3px; }
-.flock i { aspect-ratio: 1; border-radius: 50%; background: #1d1e22; box-shadow: inset 0 0 0 1px #2e2f35; transform: scale(0.7); }
-.flock i.on { animation: flock-on 420ms var(--spring) forwards; animation-delay: var(--d); }
-.flock i.you { outline: 1px solid var(--accent); outline-offset: 2px; }
-@keyframes flock-on { from { transform: scale(0.7); background: #1d1e22; } 60% { transform: scale(1.12); } to { transform: scale(0.9); background: var(--ink); box-shadow: none; } }
 .count-line { margin: 0; font-size: 14px; color: var(--ink-2); line-height: 1.4; }
 .count-line b { font-size: 15px; font-weight: 500; color: var(--ink); }
-.tier { display: flex; flex-direction: column; gap: 10px; }
-.tier-name { font-size: 38px; line-height: 1; font-weight: 500; letter-spacing: -0.03em; }
-.tier.own .tier-name { color: var(--accent); }
 .tier-line { margin: 0; font-size: 14px; line-height: 1.45; }
-.ladder { list-style: none; margin: 0; padding: 0; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px; }
-.ladder li { display: flex; flex-direction: column; gap: 6px; font: 500 7.5px var(--sans); letter-spacing: 0.14em; color: var(--ink-3); white-space: nowrap; }
-.ladder li i { height: 2px; background: var(--line-2); }
-.ladder li:nth-child(1) i { background: #2e2f35; } .ladder li:nth-child(2) i { background: #4e5057; }
-.ladder li:nth-child(3) i { background: #8f9199; } .ladder li:nth-child(4) i { background: #dddde2; }
-.ladder li.on { color: var(--ink); }
-.ladder li.on i { height: 4px; margin-top: -2px; background: #fff; }
-.tier.own .ladder li.on i { background: var(--accent); }
-.tier-clever .ladder li:last-child i { background: repeating-linear-gradient(90deg, var(--accent) 0 3px, transparent 3px 5px); }
+
+/* ---------- the thermometer ---------- */
+/* tier colours, shared by the thermometer, tooltips and My Takes */
+.tier-room { --tc: #8f8ac0; } .tier-luke { --tc: #9bb6c9; } .tier-hot { --tc: #e0b23f; }
+.tier-scorch { --tc: #ec5330; } .tier-clever { --tc: var(--accent); }
+.thermo { --tube-h: 176px; --tube-w: 20px; --bulb: 34px; display: grid; grid-template-columns: var(--bulb) 92px 1fr; align-items: end; gap: 0 14px; padding-top: 16px; border-top: 1px solid var(--line-2); }
+.thermo-glass { position: relative; height: calc(var(--tube-h) + var(--bulb) - 6px); }
+.thermo-tube { position: absolute; left: 50%; top: 0; width: var(--tube-w); height: var(--tube-h); transform: translateX(-50%); box-sizing: border-box; border: 1px solid var(--ink); border-bottom: 0; border-radius: 999px 999px 0 0; overflow: hidden;
+  background: radial-gradient(circle, rgba(244,244,241,0.1) 1px, transparent 1.4px) center bottom / 6px 6px; }
+.thermo-fill { position: absolute; left: 0; right: 0; bottom: 0; height: calc(var(--lvl) * 100%);
+  background: linear-gradient(to top, #5a5578 0%, #7a74a3 20%, #9bb6c9 40%, #d8b84c 60%, #d97a2b 80%, #d94126 100%) center bottom / 100% var(--tube-h) no-repeat;
+  -webkit-mask: radial-gradient(circle, #000 1.8px, transparent 2.3px) center bottom / 6px 6px;
+          mask: radial-gradient(circle, #000 1.8px, transparent 2.3px) center bottom / 6px 6px; }
+.thermo-bulb { position: absolute; left: 0; bottom: 0; width: var(--bulb); height: var(--bulb); box-sizing: border-box; border: 1px solid var(--ink); border-radius: 50%; background: var(--bg);
+  clip-path: inset(0 0 0 0 round 50%); }
+.thermo-bulb::after { content: ''; position: absolute; inset: 4px; border-radius: 50%; background: #5a5578;
+  -webkit-mask: radial-gradient(circle, #000 1.8px, transparent 2.3px) center / 6px 6px; mask: radial-gradient(circle, #000 1.8px, transparent 2.3px) center / 6px 6px; }
+/* the tube runs into the bulb: hide the bulb's top edge under the tube */
+.thermo-glass::after { content: ''; position: absolute; left: 50%; top: calc(var(--tube-h) - 1px); width: calc(var(--tube-w) - 2px); height: 5px; transform: translateX(-50%); background: var(--bg); }
+.thermo-scale { position: relative; list-style: none; margin: 0; padding: 0; height: var(--tube-h); align-self: start;
+  background: linear-gradient(var(--line-2), var(--line-2)) 0 25% / 8px 1px no-repeat, linear-gradient(var(--line-2), var(--line-2)) 0 50% / 8px 1px no-repeat, linear-gradient(var(--line-2), var(--line-2)) 0 75% / 8px 1px no-repeat; }
+.thermo-scale li { position: absolute; left: 0; transform: translateY(50%); font: 500 8.5px var(--sans); letter-spacing: 0.16em; white-space: nowrap; color: var(--ink-3); transition: color 200ms, transform 300ms var(--spring); }
+.thermo-scale li.on { color: var(--tc); }
+.thermo-scale li.here { color: var(--tc); font-weight: 600; transform: translate(4px, 50%); }
+.thermo-scale li.here::before { content: ''; position: absolute; left: -12px; top: 50%; width: 6px; height: 1px; background: var(--tc); }
+.thermo-read { display: flex; flex-direction: column; gap: 6px; align-self: end; padding-bottom: 2px; min-width: 0; }
+.thermo-read b { font-size: 54px; line-height: 0.9; font-weight: 400; letter-spacing: -0.04em; color: var(--tc); transition: color 200ms; }
+.thermo-read b span { font-size: 0.5em; vertical-align: 0.7em; margin-left: 1px; }
+.tier-name { font-size: 30px; line-height: 1.02; font-weight: 500; letter-spacing: -0.03em; color: var(--ink); }
+.thermo.tier-clever .tier-name { color: var(--accent); }
+.thermo.cracked .thermo-glass { animation: crack-shake 360ms ease; }
+@keyframes crack-shake { 20% { transform: translateX(-3px) rotate(-1.5deg); } 45% { transform: translateX(3px) rotate(1deg); } 70% { transform: translateX(-1px); } }
+.thermo-crack { position: absolute; left: 50%; top: -6px; width: 40px; height: 30px; transform: translateX(-50%); fill: none; stroke: var(--ink); stroke-width: 1; stroke-dasharray: 60; stroke-dashoffset: 60; animation: draw 260ms ease-out forwards; }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+.thermo-spray { position: absolute; left: 50%; top: 2px; width: 0; height: 0; }
+.thermo-spray i { position: absolute; width: 4px; height: 4px; margin: -2px; border-radius: 50%; background: var(--accent); opacity: 0; animation: spray 1100ms var(--out) forwards; animation-delay: var(--d); }
+.thermo-spray i:nth-child(even) { background: #d94126; width: 3px; height: 3px; }
+@keyframes spray { 0% { opacity: 1; transform: rotate(var(--a)) translateX(0); } 100% { opacity: 0; transform: rotate(var(--a)) translateX(46px) translateY(10px); } }
 
 .stagger { opacity: 0; transform: translateY(10px); animation: rise 520ms var(--out) forwards; }
-.stagger.s1 { animation-delay: 950ms; } .stagger.s2 { animation-delay: 1250ms; } .stagger.s3 { animation-delay: 1550ms; }
+.stagger.s1 { animation-delay: 1250ms; } .stagger.s2 { animation-delay: 1500ms; } .stagger.s3 { animation-delay: 1750ms; }
 .panel.result .stagger.s1 { animation-delay: 1500ms; } .panel.result .stagger.s2 { animation-delay: 1800ms; } .panel.result .stagger.s3 { animation-delay: 2100ms; }
 @keyframes rise { to { opacity: 1; transform: none; } }
-.panel.result .tier { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line-2); }
+.panel.result .thermo { margin-top: 18px; }
 .panel.result .count-line { color: var(--ink); }
 .tip-tier { color: var(--ink); }
-.tip-tier.tier-swan { color: #fff; }
+.tip-tier[class*='tier-'], .mine-meta b[class*='tier-'] { color: var(--tc); }
 
 /* ---------- my takes ---------- */
 .panel.mine h2 { font-size: 26px; }
@@ -315,7 +335,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
 .tip-you { color: var(--accent); }
 
 @media (prefers-reduced-motion: reduce) {
-  .stagger, .flock i.on, .mine-list li { animation-duration: 1ms !important; animation-delay: 0ms !important; }
+  .stagger, .mine-list li, .thermo-crack, .thermo-spray i, .thermo.cracked .thermo-glass { animation-duration: 1ms !important; animation-delay: 0ms !important; }
 }
 
 /* ---------- mobile ---------- */
@@ -341,8 +361,9 @@ form { display: flex; flex-direction: column; gap: 14px; }
   .path-on .panel.result { max-height: 52vh; }
   .panel.warm.is-revealed { max-height: 74vh; gap: 10px; padding-top: 14px; }
   .panel.warm.is-revealed .take-text { font-size: 19px; }
-  .tier-name { font-size: 30px; }
-  .flock { gap: 4px 2px; }
+  .thermo { --tube-h: 128px; --tube-w: 18px; --bulb: 30px; grid-template-columns: var(--bulb) 84px 1fr; gap: 0 12px; }
+  .thermo-read b { font-size: 42px; }
+  .tier-name { font-size: 24px; }
   .legend { transform: scale(0.8); transform-origin: bottom left; }
   .readout, .count { display: none; }
   .caption { top: auto; bottom: 12px; left: 12px; right: 12px; width: auto; transform: none; }

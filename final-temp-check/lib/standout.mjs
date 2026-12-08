@@ -1,40 +1,40 @@
-// One measure, one metaphor: does a take BLEND IN or STAND OUT?
-// "Stand out" runs 0 (everyone's with it) to 100 (nobody is).
+// One measure, one metaphor: how HOT is a take?
+// The reading runs 0° (everyone already thinks it) to 100° (nobody does).
 // - With enough votes it is the crowd: 100 − agree %.
 // - Before that it is the map: how few takes sit near it (heat percentile).
-// The two are blended while votes come in, so a take's tier never jumps.
+// The two are blended while votes come in, so a take's reading never jumps.
 // Shared by the server, the map renderer and the UI so every screen uses the same words.
 
 export const VOTES_FOR_CROWD = 5;
 
 export const TIERS = [
   {
-    key: 'sheep', name: 'Sheep', short: 'SHEEP', max: 25,
-    vote: 'Blends right in. Most people already think this.',
-    own: 'You blend right in. Plenty of people think this. Quietly.'
+    key: 'room', name: 'Room temp', short: 'ROOM TEMP', min: 0, max: 25,
+    vote: 'Room temperature. Most people already think this.',
+    own: 'Room temperature. Plenty of people think this. Quietly.'
   },
   {
-    key: 'flock', name: 'Part of the flock', short: 'FLOCK', max: 50,
-    vote: 'Good company. Not quite everyone, but close.',
-    own: 'You have company. Not a crowd, but company.'
+    key: 'luke', name: 'Lukewarm', short: 'LUKEWARM', min: 25, max: 50,
+    vote: 'Lukewarm. Not quite everyone, but close.',
+    own: 'Lukewarm. You have company. Not a crowd, but company.'
   },
   {
-    key: 'odd', name: 'Odd one out', short: 'ODD ONE OUT', max: 75,
-    vote: 'Splits the room. This one gets noticed.',
-    own: 'A few people are near you. Not many.'
+    key: 'hot', name: 'Hot', short: 'HOT', min: 50, max: 75,
+    vote: 'Hot. This one splits the room.',
+    own: 'Hot. A few people are with you. Not many.'
   },
   {
-    key: 'swan', name: 'Black swan', short: 'BLACK SWAN', max: 101,
-    vote: 'Almost nobody is with it. It stands out a mile.',
-    own: 'Nobody on the map has said anything like this.'
+    key: 'scorch', name: 'Scorching', short: 'SCORCHING', min: 75, max: 101,
+    vote: 'Scorching. Almost nobody is with it.',
+    own: 'Scorching. Almost nobody on the map is with you.'
   }
 ];
 
-// Joke tier, own takes only: so rare it reads as a bit. Discourages try-hard takes.
+// Joke tier, own takes only: so far off the scale it reads as a bit. Discourages try-hard takes.
 export const TOO_CLEVER = {
-  key: 'clever', name: 'Too clever', short: 'TOO CLEVER', max: 101,
-  vote: 'So far out it might be a bit.',
-  own: 'So far out it reads like a bit. Next time, say what you actually think.'
+  key: 'clever', name: 'Broke the thermometer', short: 'OFF THE SCALE', min: 100, max: 101,
+  vote: 'Off the scale. It might be a bit.',
+  own: 'All smoke, no fire. Nobody can tell if you mean it. Next time, say what you actually think.'
 };
 export const TOO_CLEVER_AT = 96;
 
@@ -58,15 +58,16 @@ export function tierFor(s, { own = false } = {}) {
 }
 export const tierIndexOf = (tier) => (tier.key === 'clever' ? TIERS.length - 1 : TIERS.findIndex((t) => t.key === tier.key));
 
-// Prediction is a single tap: blend in (stored as 25) or stand out (stored as 75).
+// Prediction is a single tap: runs cool (stored as 25) or runs hot (stored as 75).
+// The keys stay 'blend'/'stand' so takes stored before the rename still read correctly.
 export const PREDICT = { blend: 25, stand: 75 };
 export const predictedSide = (p) => (p == null ? null : p >= 50 ? 'stand' : 'blend');
 export function predictionLine(p, s) {
   const said = predictedSide(p);
   if (!said) return null;
   const is = s >= 50 ? 'stand' : 'blend';
-  if (said === is) return said === 'stand' ? 'You said it would stand out. It does.' : 'You said it would blend in. It does.';
-  return said === 'stand' ? 'You thought it would stand out. It blends in.' : 'You thought it would blend in. It stands out.';
+  if (said === is) return said === 'stand' ? 'You called it hot. It is.' : 'You called it cool. It is.';
+  return said === 'stand' ? 'You thought it would run hot. It runs cool.' : 'You thought it would run cool. It runs hot.';
 }
 
 // How many takes sit close to a point on the map (what "near yours" means on screen).

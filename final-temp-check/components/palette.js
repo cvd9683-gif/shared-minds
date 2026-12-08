@@ -1,27 +1,53 @@
-// Contrast, not temperature: takes many people share sit close to the background,
-// rare takes are bright. One accent colour is reserved for "you".
+// Three looks for the map, switchable with ?look= so earlier versions stay one link away:
+//   bloom    (default) thermal colours, heat blooms only around real takes (canvas Option F)
+//   original thermal colours, the first textured print with noisy, ragged edges
+//   mono     contrast only: shared takes sit near the background, rare ones are bright
+// The arrays below are mutated in place by setLook(), so importers always read the live look.
 export const BG = '#060608';
 export const ACCENT = '#ff5b35';
-// halftone render tiers (coarse, low-contrast dots for the crowd; fine, bright dots for the rare)
+
+const THERMAL = {
+  tiers: ['#4a4b50', '#5a5578', '#9bb6c9', '#d8b84c', '#d97a2b', '#d94126'],
+  hot: ['#6a6b72', '#7a74a3', '#c4d8e6', '#f0d77a', '#f39a4d', '#ff6a45'],
+  ramp: ['#5a5578', '#9bb6c9', '#d8b84c', '#d94126'],
+  node: (h) => (h < 0.2 ? '#6b6c73' : h < 0.4 ? '#7a74a3' : h < 0.55 ? '#9bb6c9' : h < 0.72 ? '#d8b84c' : h < 0.87 ? '#d97a2b' : '#d94126')
+};
+const MONO = {
+  tiers: ['#232429', '#34353b', '#4c4e55', '#7d7f87', '#bdbec5', '#f6f4ee'],
+  hot: ['#33343a', '#4a4b52', '#7c7e86', '#b3b5bc', '#e6e6ea', '#ffffff'],
+  ramp: ['#2a2b30', '#5c5e66', '#a9abb2', '#f6f4ee'],
+  node: (h) => (h < 0.25 ? '#4a4b52' : h < 0.5 ? '#7c7e86' : h < 0.75 ? '#c2c3c9' : '#ffffff')
+};
+export const LOOKS = { bloom: THERMAL, original: THERMAL, mono: MONO };
+
+// halftone render tiers (coarse dots for the cool crowd; fine dots for the hot and rare)
 export const TIERS = [
-  { name: 'crowd', color: '#232429', max: 0.22, step: 4, r: 1.76 },
-  { name: 'crowd2', color: '#34353b', max: 0.37, step: 2, r: 0.84 },
-  { name: 'mid', color: '#4c4e55', max: 0.5, step: 1, r: 0.4 },
-  { name: 'mid2', color: '#7d7f87', max: 0.69, step: 1, r: 0.36 },
-  { name: 'bright', color: '#bdbec5', max: 0.84, step: 1, r: 0.38 },
-  { name: 'rare', color: '#f6f4ee', max: 2, step: 1, r: 0.42 }
+  { name: 't0', color: '', max: 0.22, step: 4, r: 1.76 },
+  { name: 't1', color: '', max: 0.37, step: 2, r: 0.84 },
+  { name: 't2', color: '', max: 0.5, step: 1, r: 0.4 },
+  { name: 't3', color: '', max: 0.69, step: 1, r: 0.36 },
+  { name: 't4', color: '', max: 0.84, step: 1, r: 0.38 },
+  { name: 't5', color: '', max: 2, step: 1, r: 0.4 }
 ];
 // one step brighter, for the shimmer and the cursor glow
-export const HOT_TINT = ['#33343a', '#4a4b52', '#7c7e86', '#b3b5bc', '#e6e6ea', '#ffffff'];
+export const HOT_TINT = [];
+export const RAMP = [];
+
+let look = 'bloom';
+export const currentLook = () => look;
+export function setLook(name) {
+  look = LOOKS[name] ? name : 'bloom';
+  const L = LOOKS[look];
+  TIERS.forEach((t, i) => { t.color = L.tiers[i]; });
+  HOT_TINT.splice(0, HOT_TINT.length, ...L.hot);
+  RAMP.splice(0, RAMP.length, ...L.ramp);
+  return look;
+}
+setLook('bloom');
+
 export function tierIndex(t) {
   for (let i = 0; i < TIERS.length; i++) if (t < TIERS[i].max) return i;
   return TIERS.length - 1;
 }
-// stand-out 0..1 -> contrast against the background (take nodes, legend, swatches)
-export function heatColor(h) {
-  if (h < 0.25) return '#4a4b52';
-  if (h < 0.5) return '#7c7e86';
-  if (h < 0.75) return '#c2c3c9';
-  return '#ffffff';
-}
-export const RAMP = ['#2a2b30', '#5c5e66', '#a9abb2', '#f6f4ee'];
+// heat 0..1 -> colour for take nodes, legend and swatches
+export function heatColor(h) { return LOOKS[look].node(h); }
