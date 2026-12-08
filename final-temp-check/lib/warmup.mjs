@@ -1,7 +1,6 @@
-// Curated 6-take warm-up sequence. Every take but one already has real opinions on it, so each
-// reveal shows a real split; exactly one is NEW (under 5 votes) so new takes still collect votes.
-// - The NEW slot: a visitor/User Test take with under 5 votes (recent and least-voted first);
-//   if there is none, an internet-argument take.
+// Curated 6-take warm-up sequence. Every take already has real opinions on it (5+ votes), so no
+// one is ever the first to vote and each reveal shows a real split. New takes collect their
+// votes on the map instead (tap a dot, vote from the card). NEW_SLOTS can bring back a slot for one.
 // - Up to 2 visitor/User Test takes that already have 5+ votes.
 // - "Deciding" seeds (Cathy's PG controversial set, isDeciding) fill up to 3 slots.
 // - Classic starters fill the rest. The first classic take (easy consensus) always opens; the rest
@@ -28,7 +27,7 @@ export function arcKey(t) {
   return (t.agreePct ?? est) * w + est * (1 - w);
 }
 
-export const NEW_SLOTS = 1;
+export const NEW_SLOTS = 0;
 
 export function curateWarmup({ classic, deciding = [], visitor = [], usertest = [], exclude = [], rng = Math.random, now = Date.now() }) {
   const ex = new Set(exclude);

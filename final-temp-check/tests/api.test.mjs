@@ -70,27 +70,26 @@ test('POST /api/place validates, moderates, and places with kNN', async () => {
   assert.ok(t.userTakes.some((u) => u.id === r.body.take.id), 'new take shows up in /api/takes');
 });
 
-test('GET /api/warmup recirculates submitted takes (and excludes your own)', async () => {
+test('GET /api/warmup only serves takes with real votes; a submission joins once it has 5', async () => {
   const placed = await post('/api/place', { text: 'Every bodega should have a reading nook.' });
   assert.equal(placed.status, 200);
   const id = placed.body.take.id;
-  let seen = false;
-  for (let i = 0; i < 25 && !seen; i++) {
+  for (let i = 0; i < 10; i++) {
     const { status, body } = await get('/api/warmup');
     assert.equal(status, 200);
     assert.equal(body.warmup.length, 6);
     assert.equal(new Set(body.warmup.map((w) => w.id)).size, 6, 'no duplicates');
-    assert.ok(body.warmup.filter((w) => w.source !== 'seed').length <= 4);
-    seen = body.warmup.some((w) => w.id === id && w.source === 'visitor');
+    assert.ok(body.warmup.every((w) => w.agreeCount + w.disagreeCount >= 5), 'nobody is the first to vote');
+    assert.ok(!body.warmup.some((w) => w.id === id), 'a fresh submission waits for votes');
   }
-  assert.ok(seen, 'a fresh submission shows up in the warm-up pool');
+  for (let i = 0; i < 5; i++) assert.equal((await post('/api/vote', { takeId: id, vote: i % 2 ? 'agree' : 'disagree' })).status, 200);
+  let seen = false;
+  for (let i = 0; i < 40 && !seen; i++) seen = (await get('/api/warmup')).body.warmup.some((w) => w.id === id && w.source === 'visitor');
+  assert.ok(seen, 'with 5 votes it can show up in the warm-up');
   for (let i = 0; i < 10; i++) {
     const { body } = await get(`/api/warmup?exclude=${id}`);
     assert.ok(!body.warmup.some((w) => w.id === id), 'excluded for its author');
   }
-  const v = await post('/api/vote', { takeId: id, vote: 'agree', guess: 50 });
-  assert.equal(v.status, 200);
-  assert.equal(v.body.agreeCount, 1, 'visitor takes collect live votes');
 });
 
 test('GET /api/takes/[id] returns a take with live votes + neighbours, 404s unknown and 400s malformed ids', async () => {

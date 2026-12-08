@@ -217,7 +217,7 @@ test('warm-up: no visitor takes -> the classic 6 starter takes in order', () => 
   assert.deepEqual(w.map((t) => t.warmupOrder), [1, 2, 3, 4, 5, 6]);
 });
 
-test('warm-up: real opinions first, exactly one new take, no duplicates, consensus opener first', () => {
+test('warm-up: only takes with real votes, no duplicates, consensus opener first', () => {
   const now = Date.now();
   const visitor = Array.from({ length: 5 }, (_, i) => ({ id: `u${i}`, text: `visitor take ${i}`, kind: 'user', createdAt: now - i * 60000, heatPercentile: 50, agreeCount: 0, disagreeCount: 0 }));
   visitor.push({ id: 'dup', text: 'Visitor take 0!', kind: 'user', createdAt: now }); // same normalised text as u0
@@ -229,23 +229,20 @@ test('warm-up: real opinions first, exactly one new take, no duplicates, consens
   const w = curateWarmup({ classic, visitor, usertest: [...usertest, ...internet], rng, now });
   assert.equal(w.length, 6);
   assert.equal(w[0].id, 'c1', 'easy consensus take opens');
-  const newOnes = w.filter((t) => (t.agreeCount || 0) + (t.disagreeCount || 0) < 5);
-  assert.equal(newOnes.length, 1, 'exactly one take without real opinions');
-  assert.ok(newOnes[0].isNew && newOnes[0].source !== 'seed' && newOnes[0].id !== 'n1', 'a real person\'s new take beats an internet take');
+  assert.ok(w.every((t) => (t.agreeCount || 0) + (t.disagreeCount || 0) >= 5), 'nobody is ever the first to vote');
   assert.deepEqual(w.filter((t) => t.id === 'v1' || t.id === 'v2').length, 2, 'voted visitor takes get in');
   assert.equal(new Set(w.map((t) => t.text.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim())).size, 6, 'no duplicate texts');
   const keys = w.slice(1).map(arcKey);
   assert.deepEqual(keys, [...keys].sort((a, b) => b - a), 'arc runs from consensus to spicy');
   const netOnly = curateWarmup({ classic, usertest: internet, rng, now });
-  assert.equal(netOnly.filter((t) => t.id === 'n1').length, 1, 'no visitor takes -> one internet take is the new one');
-  assert.equal(netOnly.filter((t) => t.source === 'seed').length, 6);
+  assert.deepEqual(netOnly.map((t) => t.id), ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'], 'unvoted internet takes stay out');
   const ex = curateWarmup({ classic, visitor: visitor.slice(0, 1), exclude: ['u0'], now });
   assert.deepEqual(ex.map((t) => t.id), ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'], 'own submission excluded');
   assert.deepEqual(classicIndices(2), [0, 5]);
   assert.deepEqual(classicIndices(3), [0, 3, 5]);
 });
 
-test('warm-up: deciding takes fill up to 3 slots beside one new take', () => {
+test('warm-up: deciding takes fill up to 3 slots', () => {
   const deciding = [81, 68, 63, 58, 52, 46, 44, 18].map((p, i) => ({ id: `d${i}`, text: `deciding ${i}`, isDeciding: true, agreeCount: p, disagreeCount: 100 - p, agreePct: p }));
   let seq = 7; const rng = () => ((seq = (seq * 16807) % 2147483647) / 2147483647);
   const seen = new Set();
@@ -264,12 +261,12 @@ test('warm-up: deciding takes fill up to 3 slots beside one new take', () => {
   const now = Date.now();
   const visitor = Array.from({ length: 6 }, (_, i) => ({ id: `u${i}`, text: `visitor ${i}`, kind: 'user', createdAt: now }));
   const w = curateWarmup({ classic, deciding, visitor, rng, now });
-  assert.equal(w.filter((t) => t.source === 'visitor').length, 1, 'only one new visitor take');
+  assert.equal(w.filter((t) => t.source === 'visitor').length, 0, 'unvoted visitor takes stay out');
   assert.equal(w.filter((t) => t.deciding).length, 3);
   assert.equal(w.length, 6);
 });
 
-test('User Test file: comments/blank/dupes/PII skipped; runtime takes placed, voteable and in the warm-up pool', async () => {
+test('User Test file: comments/blank/dupes/PII skipped; runtime takes placed and voteable, warm-up keeps to voted takes', async () => {
   const src = '# header\n\nPigeons run this city.\npigeons run this city\nemail me a@b.com about it\nhi\nNobody actually likes brunch lines.\n';
   assert.deepEqual(parseUserTestFile(src), ['Pigeons run this city.', 'Nobody actually likes brunch lines.']);
   const file = `/tmp/tc-ut-${process.pid}.txt`;
@@ -282,7 +279,7 @@ test('User Test file: comments/blank/dupes/PII skipped; runtime takes placed, vo
     assert.ok(Number.isFinite(ut[0].x) && ut[0].heatPercentile >= 0);
     const list = (await listTakes()).body;
     assert.ok(list.userTakes.some((t) => t.source === 'usertest'));
-    assert.ok(list.warmup.some((t) => t.source === 'usertest' || t.source === 'visitor'), 'pool takes enter the warm-up');
+    assert.ok(list.warmup.every((t) => t.agreeCount + t.disagreeCount >= 5), 'unvoted User Test takes stay out of the warm-up');
     const r = await vote({ takeId: ut[0].id, vote: 'agree', guess: 60 });
     assert.equal(r.status, 200);
     assert.equal(r.body.agreeCount, 1);
@@ -384,26 +381,29 @@ test('prediction line and nearby count', () => {
   assert.equal(nearbyCount(takes[0], takes), 1);
 });
 
-// ---------- My Takes + one take each ----------
+// ---------- My Takes + one a day ----------
 import { mine } from '../lib/api.mjs';
-import { hasPlaced } from '../lib/anon.mjs';
+import { nextAllowedAt, dayKey, nextMidnight } from '../lib/anon.mjs';
 
-test('one take per anonymous cookie, ever, and My Takes lists it', async () => {
-  const anon = 'a'.repeat(24), now = Date.now();
-  const first = await place({ text: 'Cereal is a soup if you think about it.' }, { anon, now });
+test('one take a day per anonymous cookie, turning at the visitor\'s midnight', async () => {
+  const anon = 'a'.repeat(24), tz = 300; // New York in winter: UTC-5
+  const now = Date.UTC(2026, 11, 8, 20, 0); // 3pm in New York
+  const first = await place({ text: 'Cereal is a soup if you think about it.', tz }, { anon, now });
   assert.equal(first.status, 200);
   assert.equal(first.body.take.anon, undefined, 'the cookie id is never sent back');
-  const again = await place({ text: 'Another take the same day.' }, { anon, now: now + 1000 });
+  const again = await place({ text: 'Another take the same day.', tz }, { anon, now: now + 3 * 3.6e6 });
   assert.equal(again.status, 429);
-  assert.equal(again.body.error, 'one_take');
-  const later = await place({ text: 'A take a week later is still no.' }, { anon, now: now + 7 * 864e5 });
-  assert.equal(later.status, 429);
-  const m = await mine({ anon });
-  assert.equal(m.body.takes.length, 1);
-  assert.equal(m.body.takes[0].id, first.body.take.id);
+  assert.equal(again.body.error, 'daily_limit');
+  assert.equal(again.body.nextAt, Date.UTC(2026, 11, 9, 5, 0), 'unlocks at midnight New York time');
+  const tomorrow = await place({ text: 'A take the next morning is fine.', tz }, { anon, now: Date.UTC(2026, 11, 9, 5, 1) });
+  assert.equal(tomorrow.status, 200);
+  const m = await mine({ anon, now: Date.UTC(2026, 11, 9, 6, 0), tz });
+  assert.equal(m.body.takes.length, 2);
   assert.equal(m.body.canAdd, false);
   assert.equal((await mine({ anon: 'b'.repeat(24) })).body.takes.length, 0, 'other people see nothing');
-  assert.equal(hasPlaced([]), false);
+  assert.equal(nextAllowedAt([]), null);
+  assert.equal(dayKey(now, tz), '2026-12-08');
+  assert.equal(nextMidnight(now, 0), Date.UTC(2026, 11, 9));
 });
 
 test('a new visitor take starts hot and settles with votes', () => {

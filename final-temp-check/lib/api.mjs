@@ -9,7 +9,7 @@ import { store, storageStatus, firebaseConfigured } from './store.mjs';
 import { getRuntimeUserTestTakes } from './usertest.mjs';
 import { curateWarmup } from './warmup.mjs';
 import { TOPICS } from './standout.mjs';
-import { hasPlaced } from './anon.mjs';
+import { nextAllowedAt } from './anon.mjs';
 
 export const MAX_LEN = 140;
 export const MIN_LEN = 6;
@@ -147,10 +147,11 @@ export function cleanText(text) {
 }
 
 export async function place(body, { persist = true, anon = null, now = Date.now() } = {}) {
-  // one take per person, ever (tracked by the anonymous cookie)
+  // one take a day per person (anonymous cookie), turning at the visitor's own midnight
   if (anon) {
     const st = await store.getState();
-    if (hasPlaced(st.takes.filter((t) => t.anon === anon))) return { status: 429, body: { error: 'one_take', message: 'One take each. Yours is already on the map.' } };
+    const nextAt = nextAllowedAt(st.takes.filter((t) => t.anon === anon), now, body?.tz);
+    if (nextAt) return { status: 429, body: { error: 'daily_limit', nextAt, message: 'One temp check a day. Come back tomorrow.' } };
   }
   const text = cleanText(body?.text);
   if (!text) return { status: 400, body: { error: 'empty', message: 'Write a take first.' } };
@@ -222,8 +223,8 @@ export async function place(body, { persist = true, anon = null, now = Date.now(
 }
 
 // "My Takes": the takes this anonymous cookie wrote (plus ids this browser remembers from
-// before the cookie existed), newest first, with live counts. One take each, so canAdd is false once there is one.
-export async function mine({ anon = null, ids = [], now = Date.now() } = {}) {
+// before the cookie existed), newest first, with live counts, and when today's play unlocks again.
+export async function mine({ anon = null, ids = [], now = Date.now(), tz = 0 } = {}) {
   const g = await gather();
   const idSet = new Set(ids.filter((i) => /^u[0-9a-f]{12}$/.test(i)));
   const raw = g.rawTakes.filter((t) => (anon && t.anon === anon) || idSet.has(t.id));
@@ -232,6 +233,6 @@ export async function mine({ anon = null, ids = [], now = Date.now() } = {}) {
     const t = byId.get(r.id);
     return { ...pub(t), topic: t.topic || null, createdAt: r.createdAt, prediction: r.prediction ?? null, votes: t.agreeCount + t.disagreeCount, kind: 'user' };
   }).sort((a, b) => b.createdAt - a.createdAt);
-  void now;
-  return { status: 200, body: { takes, canAdd: !hasPlaced(raw) } };
+  const nextAt = nextAllowedAt(raw, now, tz);
+  return { status: 200, body: { takes, nextAt, canAdd: !nextAt } };
 }

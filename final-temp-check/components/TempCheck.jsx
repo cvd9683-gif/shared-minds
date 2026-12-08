@@ -14,6 +14,29 @@ function readRun() { try { return parseRun(localStorage.getItem(RUN_KEY)); } cat
 const readList = (k) => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch { return []; } };
 const myIds = () => readList('tc-mine');
 const votedIds = () => readList('tc-voted');
+// One play a day, like a daily puzzle: the day you last started the 6 votes is kept in a cookie
+// (tc_played) and in localStorage. It turns over at your own midnight.
+const localDay = (ts = Date.now()) => { const d = new Date(ts); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const nextLocalMidnight = () => { const d = new Date(); d.setHours(24, 0, 0, 0); return d.getTime(); };
+function readPlayed() {
+  try { const m = document.cookie.match(/(?:^|;\s*)tc_played=([0-9-]{10})/); return m ? m[1] : localStorage.getItem('tc-played'); } catch { return null; }
+}
+function markPlayed() {
+  const day = localDay();
+  try { localStorage.setItem('tc-played', day); } catch {}
+  try { document.cookie = `tc_played=${day}; Path=/; Max-Age=${2 * 86400}; SameSite=Lax`; } catch {}
+  return day;
+}
+function clearPlayed() {
+  try { localStorage.removeItem('tc-played'); } catch {}
+  try { document.cookie = 'tc_played=; Path=/; Max-Age=0; SameSite=Lax'; } catch {}
+}
+function fmtWait(at) {
+  const total = Math.ceil(Math.max(0, at - Date.now()) / 6e4);
+  const h = Math.floor(total / 60), m = total % 60;
+  return h ? `${h}h ${m}m` : `${m}m`;
+}
+const tzParam = () => `tz=${new Date().getTimezoneOffset()}`;
 const readChoices = () => { try { return JSON.parse(localStorage.getItem('tc-choice') || '{}') || {}; } catch { return {}; } };
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 // "With the majority." etc. for the side you are on (null under 5 votes: 1 of 1 is not a majority).
@@ -180,13 +203,17 @@ export default function TempCheck() {
   const current = warmup[idx];
   const mineIds = useMemo(() => new Set((mine?.takes || []).map((t) => t.id)), [mine]);
   const owner = Boolean(focusId && (mineIds.has(focusId) || run?.take.id === focusId));
-  const canAdd = (mine ? mine.canAdd : true) && !run; // one take each
+  const [played, setPlayed] = useState(null);   // the local day of your last play (cookie)
+  const today = localDay();
+  const playedToday = played === today;
+  const runToday = Boolean(run && localDay(run.createdAt) === today);
+  const canAdd = (mine ? mine.canAdd : true) && !runToday; // one take a day
   const myTakeId = run?.take.id || mine?.takes[0]?.id || null;
 
   // My Takes for this browser, plus how many votes arrived since the last look
   const loadMine = useCallback(async () => {
     try {
-      const r = await fetch(`/api/mine?ids=${encodeURIComponent(myIds().join(','))}`, { cache: 'no-store' });
+      const r = await fetch(`/api/mine?ids=${encodeURIComponent(myIds().join(','))}&${tzParam()}`, { cache: 'no-store' });
       const j = await r.json();
       if (!r.ok) throw new Error();
       let seen = {};
@@ -216,6 +243,8 @@ export default function TempCheck() {
     const r = readRun();
     setRun(r);
     setChoices(readChoices());
+    if (reset) clearPlayed();
+    setPlayed(readPlayed());
     const t = q.get('take');
     (async () => {
       if (reset) await fetch('/api/mine', { method: 'DELETE' }).catch(() => {});
@@ -266,6 +295,7 @@ export default function TempCheck() {
   }, [focusId, loadStatus]);
 
   const begin = async () => {
+    if (readPlayed() === localDay()) { setPlayed(localDay()); return; }
     setStarting(true);
     setReveal(null); setVotes({});
     try {
@@ -275,6 +305,7 @@ export default function TempCheck() {
       if (r.ok && j.warmup?.length) setWarmSeq(j.warmup); else setWarmSeq(data?.warmup || null);
     } catch { setWarmSeq(data?.warmup || null); }
     setStarting(false);
+    setPlayed(markPlayed());
     setIdx(0);
     setPhase('warmup');
   };
@@ -482,7 +513,7 @@ export default function TempCheck() {
     const started = performance.now();
     try {
       const pred = null; // no prediction step: everyone wants it hot
-      const r = await fetch('/api/place', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, prediction: pred, topic }) });
+      const r = await fetch('/api/place', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, prediction: pred, topic, tz: new Date().getTimezoneOffset() }) });
       const json = await r.json();
       if (r.status === 429) { await loadMine(); setPhase('mine'); return; }
       if (!r.ok) { setPlaceError(json.message || 'Could not place that take.'); setDropStep('write'); setPhase('drop'); return; }
@@ -622,8 +653,17 @@ export default function TempCheck() {
             <li><span>03</span>Take its temperature, and check back as the votes come in</li>
           </ul>
           {loadError && <p className="error">Could not load the map ({loadError}). <button className="link" onClick={load}>Retry</button></p>}
-          <button className="btn primary wide" disabled={!data || starting} onClick={begin}>Begin<span className="arrow">→</span></button>
-          <p className="fine mono">ONE TAKE EACH · NO ACCOUNTS · NO NAMES</p>
+          {playedToday ? (
+            <>
+              <button className="btn primary wide" onClick={explore}>Explore the map<span className="arrow">→</span></button>
+              <p className="fine mono">TODAY&rsquo;S TEMP CHECK IS DONE · NEXT ONE IN {fmtWait(nextLocalMidnight()).toUpperCase()}</p>
+            </>
+          ) : (
+            <>
+              <button className="btn primary wide" disabled={!data || starting} onClick={begin}>Begin<span className="arrow">→</span></button>
+              <p className="fine mono">ONE A DAY · NO ACCOUNTS · NO NAMES</p>
+            </>
+          )}
         </section>
       )}
 
@@ -649,10 +689,12 @@ export default function TempCheck() {
             })}
           </ol>
           <div className="mine-actions">
-            <button className="btn primary wide" onClick={explore}>Explore the map<span className="arrow">→</span></button>
-            {mine.canAdd && !run
-              ? <button className="btn wide" onClick={addAnother}>Add your take</button>
-              : <p className="fine mono">ONE TAKE EACH · TAP ANY DOT ON THE MAP TO VOTE ON IT</p>}
+            {!playedToday && mine.canAdd && !runToday
+              ? <button className="btn primary wide" onClick={begin} disabled={!data || starting}>Take today&rsquo;s temp check<span className="arrow">→</span></button>
+              : <button className="btn primary wide" onClick={explore}>Explore the map<span className="arrow">→</span></button>}
+            {!playedToday && mine.canAdd && !runToday
+              ? <button className="btn wide" onClick={explore}>Explore the map</button>
+              : <p className="fine mono">ONE A DAY · NEXT ONE IN {fmtWait(mine.nextAt || nextLocalMidnight()).toUpperCase()}</p>}
           </div>
         </section>
       )}
@@ -682,7 +724,7 @@ export default function TempCheck() {
 
       {(phase === 'drop' || phase === 'placing') && dropStep === 'write' && (
         <section className="panel drop" ref={panelRef}>
-          <div className="eyebrow"><span>02 — ADD YOURS</span><span className="mono">ONE EACH</span></div>
+          <div className="eyebrow"><span>02 — ADD YOURS</span><span className="mono">ONE A DAY</span></div>
           <h2>Write an opinion about <button type="button" className="topic" onClick={shuffleTopic} aria-label={`Topic: ${TOPICS[topic]}. Tap for another topic`}>{TOPICS[topic]}<span aria-hidden="true">↻</span></button></h2>
           <p className="lede">The one you&rsquo;d think twice about saying out loud.</p>
           <form onSubmit={toPredict}>
