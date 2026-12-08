@@ -63,7 +63,8 @@ async function gather() {
 
 function warmupFrom({ seedOut, visitors, userTest }, exclude = []) {
   const classic = seedOut.filter((s) => s.isWarmup).sort((a, b) => a.warmupOrder - b.warmupOrder);
-  const bakedUT = seedOut.filter((s) => s.source === 'usertest');
+  // User Test and internet-argument takes have no seeded votes, so they rotate in to collect real ones
+  const bakedUT = seedOut.filter((s) => s.source === 'usertest' || s.source === 'internet');
   const deciding = seedOut.filter((s) => s.isDeciding);
   return curateWarmup({ classic, deciding, visitor: visitors, usertest: [...bakedUT, ...userTest], exclude });
 }

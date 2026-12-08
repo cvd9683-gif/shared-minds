@@ -45,7 +45,19 @@ function parse() {
   const have = new Set(rows.map((r) => normText(r.text)));
   const utFile = path.join(root, 'data/user-test-takes.txt');
   const ut = fs.existsSync(utFile) ? parseUserTestFile(fs.readFileSync(utFile, 'utf8')) : [];
-  for (const text of ut) if (!have.has(normText(text))) rows.push({ topic: 'usertest', agreePct: null, text, warmupOrder: null, source: 'usertest' });
+  for (const text of ut) if (!have.has(normText(text))) { have.add(normText(text)); rows.push({ topic: 'usertest', agreePct: null, text, warmupOrder: null, source: 'usertest' }); }
+  // Internet-argument takes (data/internet-takes.txt, topic|text): no vote counts, they start at zero
+  const itFile = path.join(root, 'data/internet-takes.txt');
+  const it = fs.existsSync(itFile) ? fs.readFileSync(itFile, 'utf8').split('\n') : [];
+  for (const line of it) {
+    const l = line.trim();
+    if (!l || l.startsWith('#')) continue;
+    const [topic, ...rest] = l.split('|');
+    const text = rest.join('|').trim();
+    if (!text || have.has(normText(text))) continue;
+    have.add(normText(text));
+    rows.push({ topic, agreePct: null, text, warmupOrder: null, source: 'internet' });
+  }
   return rows;
 }
 
@@ -67,7 +79,7 @@ const cosineDistance = (a, b) => {
 };
 
 const rows = parse();
-console.log(`Seeds: ${rows.length} (${rows.filter((r) => r.source === 'usertest').length} from User Test 1)  embeddings: ${useOpenAI ? OPENAI_SOURCE : FALLBACK_SOURCE}`);
+console.log(`Seeds: ${rows.length} (${rows.filter((r) => r.source === 'usertest').length} from User Test 1, ${rows.filter((r) => r.source === 'internet').length} internet arguments)  embeddings: ${useOpenAI ? OPENAI_SOURCE : FALLBACK_SOURCE}`);
 const vecs = await embedAll(rows.map((r) => r.text));
 
 console.log('UMAP (cosine, nNeighbors=12, minDist=0.18, seed=42)…');
@@ -85,10 +97,11 @@ const sorted = [...loo].sort((a, b) => a - b);
 
 const seeds = rows.map((row, i) => {
   const h = fnv1a(row.text);
-  const total = row.source === 'usertest' ? 0 : 60 + (h % 140);
-  const agree = row.source === 'usertest' ? 0 : Math.round((total * row.agreePct) / 100);
+  const noVotes = row.agreePct == null; // User Test and internet takes: real votes only
+  const total = noVotes ? 0 : 60 + (h % 140);
+  const agree = noVotes ? 0 : Math.round((total * row.agreePct) / 100);
   return {
-    id: row.source === 'usertest' ? userTestId(row.text) : `s${String(i + 1).padStart(3, '0')}`,
+    id: row.source === 'usertest' ? userTestId(row.text) : row.source === 'internet' ? `n${(h >>> 0).toString(36)}` : `s${String(i + 1).padStart(3, '0')}`,
     source: row.source,
     text: row.text,
     topic: row.topic,

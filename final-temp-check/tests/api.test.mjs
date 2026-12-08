@@ -38,7 +38,7 @@ test('GET /api/takes returns seeds (no embeddings), user takes and the 6 warm-up
 
 test('POST /api/vote validates and updates counts', async () => {
   const { body: t } = await get('/api/takes');
-  const w = t.warmup[3];
+  const w = t.warmup.find((x) => x.agreeCount > 0 && x.disagreeCount > 0); // a take with seeded votes on both sides
   assert.equal((await post('/api/vote', null, '{bad json')).status, 400);
   assert.equal((await post('/api/vote', { takeId: w.id, vote: 'yes' })).status, 400);
   assert.equal((await post('/api/vote', { takeId: 'zzz', vote: 'agree' })).status, 404);

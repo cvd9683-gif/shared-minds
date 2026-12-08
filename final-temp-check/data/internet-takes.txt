@@ -1,0 +1,161 @@
+# Internet-argument takes: the debates the internet keeps having, reworded in our own words.
+# Format: topic|text. No vote counts: these start at zero votes and get their temperature from
+# where they land on the map until real people vote on them. They rotate into the warm-up.
+food|A burrito is a type of sandwich.
+food|Soup is a drink if you don't need a spoon.
+food|A Pop-Tart is a ravioli.
+food|Water is wet.
+food|Cereal is a soup.
+food|Putting the milk in first is fine. It's your bowl.
+food|Ketchup on eggs is normal and people should relax.
+food|Fries are better the next day.
+food|Thin crust is better than deep dish.
+food|Raisins in potato salad should be illegal.
+food|Candy corn is good.
+food|Black licorice is the best candy.
+food|Peeps are better stale.
+food|Mint chocolate chip tastes like toothpaste.
+food|White chocolate isn't chocolate.
+food|Gas station sushi is underrated.
+food|Butter belongs on the counter, not in the fridge.
+food|A tomato is a vegetable, whatever botanists say.
+food|Pancakes are better than waffles.
+food|Bread is the best part of any restaurant meal.
+food|Room-temperature butter on everything is the secret to good cooking.
+food|Fruit in salad is a crime.
+work|You should be allowed to say no to a meeting with no agenda.
+work|Return-to-office mandates are about control, not collaboration.
+work|Working through lunch is never worth it.
+work|LinkedIn posts are fiction.
+work|Pizza parties are not a form of appreciation.
+work|You should negotiate every offer, even your first job.
+work|The office birthday card is the worst tradition in work.
+work|Quiet quitting is just doing your job.
+work|Hustle culture is a scam sold by people who already made it.
+work|Being "like a family" at work is a red flag.
+nyc|Times Square is actually fun once a year.
+nyc|New York pizza is not the best pizza in the country.
+nyc|Bagels outside New York are just round bread.
+nyc|Jaywalking is a New York civic duty.
+nyc|Summer in New York is worse than winter.
+nyc|Living without a car is the best part of New York.
+nyc|The High Line is overrated.
+nyc|Brunch lines in New York are not worth it, ever.
+nyc|Tourists walking slowly is the real New York crime.
+nyc|A one-bedroom with a roommate is a normal New York apartment.
+tech|Dark mode is not actually easier on your eyes.
+tech|GIF is pronounced with a hard G.
+tech|Tabs are better than spaces.
+tech|Nobody reads the terms and conditions, and that should be illegal.
+tech|Voice assistants are only good for setting timers.
+tech|Smartwatches made people more anxious, not healthier.
+tech|Every app does not need a chatbot.
+tech|Paying for apps is better than seeing ads.
+tech|Wired headphones are coming back for good.
+tech|Having 200 browser tabs open is a valid system.
+tech|Auto-correct causes more problems than it solves.
+tech|Kids under 13 shouldn't have smartphones.
+money|Tipping on takeout is unnecessary.
+money|Tipping should be replaced with fair wages, full stop.
+money|A $7 coffee every day is not why you can't afford a house.
+money|Splitting rent by room size is the only fair way.
+money|Lending money to friends always ends badly.
+money|Talking about your salary with coworkers should be normal.
+money|Credit card points are a game that only the bank wins.
+money|Designer bags are a waste of money.
+money|Subscriptions are the new rent.
+money|Paying for convenience is worth it.
+relationships|Sharing your phone location with a partner is normal.
+relationships|You can be friends with your ex.
+relationships|Dating apps made dating worse.
+relationships|Matching outfits with your partner is cute, not cringe.
+relationships|It's fine to go through your partner's phone if you're suspicious.
+relationships|Long-distance relationships are worth it.
+relationships|You should split chores, not the bill.
+relationships|Love at first sight is real.
+relationships|Meeting someone's parents in the first three months is too early.
+relationships|Not posting your partner online is a red flag.
+relationships|Double texting is fine.
+relationships|Having a "type" is just a pattern you haven't fixed.
+school|Cursive should still be taught.
+school|Standardized tests should be gone completely.
+school|Uniforms in school are a good idea.
+school|Summer break is too long.
+school|School should start at 10 am.
+school|Teaching to the test ruined school.
+school|Group chats replaced study groups and that's fine.
+school|Participation grades are unfair to quiet people.
+social|Saying "I'm five minutes away" when you're still home is lying.
+social|Leaving someone on read is rude.
+social|Hosting a party is always more stress than it's worth.
+social|Gender reveal parties should stop.
+social|Showing up exactly on time to a party is weird.
+social|Group trips are where friendships go to die.
+social|Bringing nothing to a potluck is worse than bringing chips.
+social|Hugging as a greeting should be optional.
+social|Taking off your shoes in someone's house should be standard.
+social|You shouldn't have to RSVP to a birthday.
+social|Small talk is underrated.
+social|Being "fashionably late" is just being late.
+travel|Asking to swap plane seats is rude.
+travel|Clapping when the plane lands is sweet, not embarrassing.
+travel|Kids should be allowed on all flights, no complaints.
+travel|Checking a bag is worth it every time.
+travel|Tourist traps are fun and people pretend they aren't.
+travel|Traveling alone is better than traveling with friends.
+travel|Staying in hotels beats staying in rentals.
+travel|Packing the night before is fine.
+travel|Taking photos everywhere ruins the trip.
+media|Die Hard is a Christmas movie.
+media|Christmas music before Thanksgiving is fine.
+media|Reality TV is the most honest TV there is.
+media|Laugh tracks should come back.
+media|Subtitles on is the only way to watch anything.
+media|Remakes are fine if the original was mediocre.
+media|Live albums are better than studio albums.
+media|Podcasts are just radio for people who don't call it radio.
+media|Binge-watching ruins good shows.
+media|Video games are art.
+media|Watching a movie on your phone still counts as watching it.
+media|Most viral songs are only good for 15 seconds.
+habits|The toilet paper roll goes over, not under.
+habits|Wearing shoes in the house is fine.
+habits|Napping is a skill, not laziness.
+habits|Showering every day is too much.
+habits|Folding laundry is optional.
+habits|Making to-do lists is just procrastinating with extra steps.
+habits|Eating the same lunch every day is smart.
+habits|Phones should never be in the bedroom.
+habits|Morning routines are overrated.
+habits|Washing jeans is unnecessary.
+culture|Crocs are fashionable now.
+culture|The dress was white and gold.
+culture|Halloween is better than Christmas.
+culture|Sweatpants in public are fine.
+culture|Tattoos should be normal in every job.
+culture|Fanny packs are the best bag ever made.
+culture|Nobody actually likes New Year's Eve.
+culture|Celebrities shouldn't share political opinions.
+culture|Everything was better in the 90s.
+culture|Astrology is harmless fun.
+health|Breakfast is not the most important meal.
+health|Ten minutes of walking beats an hour at the gym you never go to.
+health|Therapy should be as normal as going to the dentist.
+health|Energy drinks are worse than soda.
+health|Standing desks are overrated.
+health|Stretching before exercise doesn't help much.
+health|You don't need eight glasses of water a day.
+sports|Golf is not a sport.
+sports|Esports are real sports.
+sports|The Super Bowl halftime show is better than the game.
+sports|Running a marathon is a cry for help.
+sports|Pickleball is the best thing to happen to sports.
+sports|Participation trophies are fine.
+sports|Ties in sports are fine.
+sports|Watching sports at a bar is better than at the stadium.
+weird|Cold fries are better than hot fries.
+weird|Hotel rooms are cozier than your own bedroom.
+weird|Doing taxes is relaxing.
+weird|The best part of a pizza is the crust.
+weird|Mondays are the best day of the week.
+weird|Bubble wrap is a perfect gift.
