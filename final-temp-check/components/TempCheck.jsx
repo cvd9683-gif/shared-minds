@@ -42,7 +42,10 @@ function useCountUp(target, ms = 900, delay = 0) {
 // passes. A take can go off the scale (the joke tier): the mercury pins at the top and the
 // reading flips to 100+.
 const reducedMotion = () => typeof window !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-function Thermometer({ value, broke = false, delay = 250 }) {
+// Under 5 votes the reading is mostly the map, so it is shown as an early read: faint mercury,
+// no big number, and "Leaning …" instead of a confident tier.
+function Thermometer({ value, votes = 0, broke = false, delay = 250 }) {
+  const early = !broke && votes < VOTES_FOR_CROWD;
   const target = broke ? 104 : Math.max(0, Math.min(100, value));
   const [lvl, setLvl] = useState(0);
   useEffect(() => {
@@ -65,7 +68,7 @@ function Thermometer({ value, broke = false, delay = 250 }) {
   const offScale = broke && lvl >= 100;
   const tier = offScale ? TOO_CLEVER : tierFor(shown);
   return (
-    <div className={`thermo tier-${tier.key}${offScale ? ' off-scale' : ''}`} style={{ '--lvl': shown / 100 }}>
+    <div className={`thermo tier-${tier.key}${offScale ? ' off-scale' : ''}${early ? ' early' : ''}`} style={{ '--lvl': shown / 100 }}>
       <div className="thermo-glass" aria-hidden="true">
         <div className="thermo-tube"><i className="thermo-fill" /></div>
         <div className="thermo-bulb" />
@@ -75,10 +78,17 @@ function Thermometer({ value, broke = false, delay = 250 }) {
           <li key={t.key} className={`tier-${t.key}${shown >= t.min && lvl > 0.5 ? ' on' : ''}${t.key === tier.key ? ' here' : ''}`} style={{ bottom: `${t.min + 12.5}%` }}>{t.short}</li>
         ))}
       </ol>
-      <div className="thermo-read" role="img" aria-label={`${Math.round(Math.min(100, target))} degrees: ${broke ? TOO_CLEVER.name : tierFor(target).name}`}>
-        <b className="mono">{Math.round(shown)}{offScale && <em>+</em>}<span>°</span></b>
-        <div className="tier-name">{tier.name}</div>
-      </div>
+      {early ? (
+        <div className="thermo-read" role="img" aria-label={`Early read, ${votes} ${votes === 1 ? 'vote' : 'votes'}: leaning ${tierFor(target).name}`}>
+          <span className="early-tag mono">EARLY READ · {votes ? `${votes} ${votes === 1 ? 'VOTE' : 'VOTES'}` : 'NO VOTES YET'}</span>
+          <div className="tier-name">Leaning {tier.name.toLowerCase()}</div>
+        </div>
+      ) : (
+        <div className="thermo-read" role="img" aria-label={`${Math.round(Math.min(100, target))} degrees: ${broke ? TOO_CLEVER.name : tierFor(target).name}`}>
+          <b className="mono">{Math.round(shown)}{offScale && <em>+</em>}<span>°</span></b>
+          <div className="tier-name">{tier.name}</div>
+        </div>
+      )}
     </div>
   );
 }
@@ -88,9 +98,9 @@ function VoteReveal({ reveal, last, onNext }) {
   const few = reveal.total < VOTES_FOR_CROWD;
   return (
     <div className="reveal" aria-live="polite">
-      <Thermometer value={reveal.standOut} />
+      <Thermometer value={reveal.standOut} votes={reveal.total} />
       <p className="count-line stagger s1"><b className="mono">{shown}</b> of {reveal.total} agreed{reveal.choice === 'agree' ? ', including you.' : '. You didn’t.'}</p>
-      <p className="tier-line stagger s2">{few ? `Early read, only ${reveal.total} ${reveal.total === 1 ? 'vote' : 'votes'} so far. ` : ''}{reveal.tier.vote}</p>
+      <p className="tier-line stagger s2">{few ? `Needs more votes. This is where the map puts it for now; the reading firms up at ${VOTES_FOR_CROWD}.` : reveal.tier.vote}</p>
       <button className="btn primary wide stagger s3" onClick={onNext} autoFocus>{last ? 'Add your own' : 'Next take'}<span className="arrow">→</span></button>
     </div>
   );
@@ -462,7 +472,7 @@ export default function TempCheck() {
   const live = focusTake && status?.take?.id === focusId;
   const nVotes = live ? votesOf(focusTake) : null;
   const ownS = focusTake ? standOut(focusTake) : null;
-  const ownTier = focusTake ? tierFor(ownS, { own: true }) : null;
+  const ownTier = focusTake ? tierFor(ownS, { own: true, votes: votesOf(focusTake) }) : null;
   const near = focusTake && allTakes.length ? nearbyCount(focusTake, allTakes) : null;
   const countLine = !focusTake ? null
     : nVotes >= VOTES_FOR_CROWD ? `${focusTake.agreeCount} of ${nVotes} people agree with ${owner ? 'you' : 'it'}.`
@@ -508,7 +518,7 @@ export default function TempCheck() {
           <h2>{Object.keys(newBy).length ? 'People have been voting.' : 'Your takes, live.'}</h2>
           <ol className="mine-list">
             {mine.takes.map((t) => {
-              const tier = tierFor(standOut(t), { own: true });
+              const tier = tierFor(standOut(t), { own: true, votes: t.votes ?? votesOf(t) });
               return (
                 <li key={t.id}>
                   <button onClick={() => openTake(t.id)}>
@@ -602,9 +612,11 @@ export default function TempCheck() {
           {focusTake && (
             <>
               <blockquote className="take-text own">{focusTake.text}</blockquote>
-              <Thermometer key={focusTake.id} value={ownS} broke={ownTier.key === 'clever'} />
+              <Thermometer key={focusTake.id} value={ownS} votes={votesOf(focusTake)} broke={ownTier.key === 'clever'} />
               <p className="count-line stagger s2">{countLine}</p>
-              <p className="tier-line stagger s2">{owner ? ownTier.own : ownTier.vote}</p>
+              <p className="tier-line stagger s2">{ownTier.key !== 'clever' && votesOf(focusTake) < VOTES_FOR_CROWD
+                ? `Early read from the map. Once ${VOTES_FOR_CROWD} people vote, ${owner ? 'yours' : 'its'} gets a real temperature.`
+                : owner ? ownTier.own : ownTier.vote}</p>
               <div className="live-status stagger s3" aria-live="polite">
                 <i className={live ? 'on' : ''} />
                 <span className="micro">SO FAR</span>

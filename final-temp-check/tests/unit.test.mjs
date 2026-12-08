@@ -369,7 +369,8 @@ test('standOut: map rarity before votes, crowd once there are enough, blended in
 test('tiers: four named tiers, Too clever only for your own very rare take', () => {
   assert.deepEqual([5, 30, 60, 90].map((s) => tierFor(s).key), ['room', 'luke', 'hot', 'scorch']);
   assert.equal(tierFor(99).key, 'scorch');
-  assert.equal(tierFor(TOO_CLEVER_AT, { own: true }).key, 'clever');
+  assert.equal(tierFor(TOO_CLEVER_AT, { own: true, votes: 12 }).key, 'clever');
+  assert.equal(tierFor(TOO_CLEVER_AT, { own: true, votes: 0 }).key, 'scorch', 'never off the scale from the map alone');
   assert.equal(tierFor(90, { own: true }).key, 'scorch');
 });
 

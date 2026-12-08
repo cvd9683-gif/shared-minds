@@ -9,7 +9,10 @@
 // - Overlay (every frame): take nodes, target rings, focus box, white path trace, hover pixels
 //   tinted by the real field temperature under the cursor, landing target box.
 import { BG, ACCENT, TIERS, HOT_TINT, tierIndex, heatColor, currentLook } from './palette.js';
-import { standOut, tierFor, TOPICS } from '../lib/standout.mjs';
+import { standOut, tierFor, votesOf, VOTES_FOR_CROWD, TOPICS } from '../lib/standout.mjs';
+
+// Label for a take's own box: under 5 votes it is only leaning, like the thermometer says.
+const ownLabel = (t) => { const v = votesOf(t), short = tierFor(standOut(t), { own: true, votes: v }).short; return v < VOTES_FOR_CROWD ? `LEANING ${short}` : short; };
 import { layoutLabels, leaderSegment } from './labels.js';
 
 const G = 256;          // field grid resolution
@@ -920,7 +923,7 @@ export class ThermalMap {
         boxes.push(box);
         if (local > 0.3 && dimA === 1) {
           labels.push(isOwn
-            ? { id: 'own', kind: 'own', l1: `YOUR TAKE  ·  ${tierFor(standOut(st.take), { own: true }).short}`, l2: `${fmtCoord(st.take.x)}  ${fmtCoord(st.take.y)}`, anchor: box, alpha: clamp((local - 0.3) / 0.4, 0, 1), rings: [0, 12, 26, 44, 66, 92, 124] }
+            ? { id: 'own', kind: 'own', l1: `YOUR TAKE  ·  ${ownLabel(st.take)}`, l2: `${fmtCoord(st.take.x)}  ${fmtCoord(st.take.y)}`, anchor: box, alpha: clamp((local - 0.3) / 0.4, 0, 1), rings: [0, 12, 26, 44, 66, 92, 124] }
             : { id: `v${k}`, kind: 'vote', l1: `${String(k).padStart(2, '0')}  ${st.vote === 'agree' ? 'AGREE' : 'DISAGREE'}`, l2: fmtCoord(st.take.x), anchor: box, alpha: clamp((local - 0.3) / 0.4, 0, 1) });
         }
         if (!isOwn && local >= 1) lines.push({ ax: bx, ay: by, bx: tx, by: ty, a: 0.5 * dimA, dash: st.vote === 'agree' ? null : [2, 3] });
@@ -1039,7 +1042,7 @@ export class ThermalMap {
     ctx.stroke();
     ctx.fillStyle = ACCENT; ctx.beginPath(); ctx.arc(x, y, 3.5, 0, Math.PI * 2); ctx.fill();
     ctx.globalAlpha = 1;
-    labels.unshift({ id: 'own', kind: 'own', l1: `${tk.mine ? 'YOUR TAKE' : 'THIS TAKE'}  ·  ${tierFor(standOut(tk), { own: true }).short}`, l2: `X ${fmtCoord(tk.x)}  Y ${fmtCoord(tk.y)}`, anchor: boxes[0], alpha: k, rings: [0, 12, 26, 44, 66, 92] });
+    labels.unshift({ id: 'own', kind: 'own', l1: `${tk.mine ? 'YOUR TAKE' : 'THIS TAKE'}  ·  ${ownLabel(tk)}`, l2: `X ${fmtCoord(tk.x)}  Y ${fmtCoord(tk.y)}`, anchor: boxes[0], alpha: k, rings: [0, 12, 26, 44, 66, 92] });
     for (const lb of labels) this._measureLabel(ctx, lb);
     const placed = layoutLabels(labels, {
       obstacles: boxes.map((b) => ({ x: b.x - 3, y: b.y - 3, w: b.w + 6, h: b.h + 6 })),

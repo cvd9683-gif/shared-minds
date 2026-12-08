@@ -30,7 +30,7 @@ export const TIERS = [
   }
 ];
 
-// Joke tier, own takes only: so far off the scale it reads as a bit. Discourages try-hard takes.
+// Joke tier, own takes only, and only with 5+ votes: so far off the scale it reads as a bit. Discourages try-hard takes.
 export const TOO_CLEVER = {
   key: 'clever', name: 'Off the scale', short: 'OFF THE SCALE', min: 100, max: 101,
   vote: 'Off the scale. It might be a bit.',
@@ -52,8 +52,10 @@ export function standOut(t) {
   return crowd * w + map * (1 - w);
 }
 
-export function tierFor(s, { own = false } = {}) {
-  if (own && s >= TOO_CLEVER_AT) return TOO_CLEVER;
+// The joke tier needs real votes: a take only goes off the scale once people have weighed in,
+// never from where it happens to land on the map.
+export function tierFor(s, { own = false, votes = 0 } = {}) {
+  if (own && s >= TOO_CLEVER_AT && votes >= VOTES_FOR_CROWD) return TOO_CLEVER;
   return TIERS.find((t) => s < t.max) || TIERS[TIERS.length - 1];
 }
 export const tierIndexOf = (tier) => (tier.key === 'clever' ? TIERS.length - 1 : TIERS.findIndex((t) => t.key === tier.key));

@@ -301,6 +301,11 @@ form { display: flex; flex-direction: column; gap: 14px; }
 .tier-name { font-size: 30px; line-height: 1.02; font-weight: 500; letter-spacing: -0.03em; color: var(--ink); }
 .thermo.tier-clever .tier-name { color: var(--accent); }
 .thermo-read b em { font-style: normal; }
+/* early read (under 5 votes): faint mercury, a tag instead of the number */
+.thermo.early .thermo-fill { opacity: 0.4; }
+.thermo.early .thermo-scale li.on:not(.here) { color: var(--ink-3); }
+.early-tag { font-size: 10px; letter-spacing: 0.14em; color: var(--tc); border: 1px dashed currentColor; padding: 5px 8px; align-self: flex-start; white-space: nowrap; }
+.thermo.early .tier-name { color: var(--ink-2); }
 .thermo.off-scale .thermo-fill { animation: pinned 900ms ease-in-out infinite alternate; }
 @keyframes pinned { to { filter: brightness(1.35); } }
 
