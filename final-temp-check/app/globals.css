@@ -300,14 +300,9 @@ form { display: flex; flex-direction: column; gap: 14px; }
 .thermo-read b span { font-size: 0.5em; vertical-align: 0.7em; margin-left: 1px; }
 .tier-name { font-size: 30px; line-height: 1.02; font-weight: 500; letter-spacing: -0.03em; color: var(--ink); }
 .thermo.tier-clever .tier-name { color: var(--accent); }
-.thermo.cracked .thermo-glass { animation: crack-shake 360ms ease; }
-@keyframes crack-shake { 20% { transform: translateX(-3px) rotate(-1.5deg); } 45% { transform: translateX(3px) rotate(1deg); } 70% { transform: translateX(-1px); } }
-.thermo-crack { position: absolute; left: 50%; top: -6px; width: 40px; height: 30px; transform: translateX(-50%); fill: none; stroke: var(--ink); stroke-width: 1; stroke-dasharray: 60; stroke-dashoffset: 60; animation: draw 260ms ease-out forwards; }
-@keyframes draw { to { stroke-dashoffset: 0; } }
-.thermo-spray { position: absolute; left: 50%; top: 2px; width: 0; height: 0; }
-.thermo-spray i { position: absolute; width: 4px; height: 4px; margin: -2px; border-radius: 50%; background: var(--accent); opacity: 0; animation: spray 1100ms var(--out) forwards; animation-delay: var(--d); }
-.thermo-spray i:nth-child(even) { background: #d94126; width: 3px; height: 3px; }
-@keyframes spray { 0% { opacity: 1; transform: rotate(var(--a)) translateX(0); } 100% { opacity: 0; transform: rotate(var(--a)) translateX(46px) translateY(10px); } }
+.thermo-read b em { font-style: normal; }
+.thermo.off-scale .thermo-fill { animation: pinned 900ms ease-in-out infinite alternate; }
+@keyframes pinned { to { filter: brightness(1.35); } }
 
 .stagger { opacity: 0; transform: translateY(10px); animation: rise 520ms var(--out) forwards; }
 .stagger.s1 { animation-delay: 1250ms; } .stagger.s2 { animation-delay: 1500ms; } .stagger.s3 { animation-delay: 1750ms; }
@@ -335,7 +330,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
 .tip-you { color: var(--accent); }
 
 @media (prefers-reduced-motion: reduce) {
-  .stagger, .mine-list li, .thermo-crack, .thermo-spray i, .thermo.cracked .thermo-glass { animation-duration: 1ms !important; animation-delay: 0ms !important; }
+  .stagger, .mine-list li, .thermo.off-scale .thermo-fill { animation-duration: 1ms !important; animation-delay: 0ms !important; }
 }
 
 /* ---------- mobile ---------- */

@@ -32,7 +32,7 @@ export const TIERS = [
 
 // Joke tier, own takes only: so far off the scale it reads as a bit. Discourages try-hard takes.
 export const TOO_CLEVER = {
-  key: 'clever', name: 'Broke the thermometer', short: 'OFF THE SCALE', min: 100, max: 101,
+  key: 'clever', name: 'Off the scale', short: 'OFF THE SCALE', min: 100, max: 101,
   vote: 'Off the scale. It might be a bit.',
   own: 'All smoke, no fire. Nobody can tell if you mean it. Next time, say what you actually think.'
 };

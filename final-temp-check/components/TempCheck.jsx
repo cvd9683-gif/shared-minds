@@ -4,7 +4,7 @@ import { ThermalMap, fmtCoord } from './thermal-map.js';
 import { computePath } from '../lib/path.mjs';
 import { heatColor, setLook } from './palette.js';
 import { RUN_KEY, serializeRun, parseRun } from '../lib/temperature.mjs';
-import { TIERS, TOO_CLEVER, VOTES_FOR_CROWD, PREDICT, TOPICS, TOPIC_KEYS, PROMPT_EXAMPLES, standOut, tierFor, predictionLine, nearbyCount, votesOf } from '../lib/standout.mjs';
+import { TIERS, TOO_CLEVER, VOTES_FOR_CROWD, TOPICS, TOPIC_KEYS, PROMPT_EXAMPLES, standOut, tierFor, nearbyCount, votesOf } from '../lib/standout.mjs';
 import Legend from './Legend.jsx';
 
 const MAX_LEN = 140;
@@ -39,10 +39,11 @@ function useCountUp(target, ms = 900, delay = 0) {
 }
 
 // The thermometer: the mercury springs up to the take's reading and each tier lights as it
-// passes. Your own take can go off the scale (the joke tier): it overshoots and the glass cracks.
+// passes. A take can go off the scale (the joke tier): the mercury pins at the top and the
+// reading flips to 100+.
 const reducedMotion = () => typeof window !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 function Thermometer({ value, broke = false, delay = 250 }) {
-  const target = broke ? 114 : Math.max(0, Math.min(100, value));
+  const target = broke ? 104 : Math.max(0, Math.min(100, value));
   const [lvl, setLvl] = useState(0);
   useEffect(() => {
     if (reducedMotion()) { setLvl(target); return; }
@@ -61,19 +62,13 @@ function Thermometer({ value, broke = false, delay = 250 }) {
     return () => cancelAnimationFrame(raf);
   }, [target, broke, delay]);
   const shown = Math.max(0, Math.min(100, lvl));
-  const cracked = broke && lvl >= 100;
-  const tier = cracked ? TOO_CLEVER : tierFor(shown);
+  const offScale = broke && lvl >= 100;
+  const tier = offScale ? TOO_CLEVER : tierFor(shown);
   return (
-    <div className={`thermo tier-${tier.key}${cracked ? ' cracked' : ''}`} style={{ '--lvl': shown / 100 }}>
+    <div className={`thermo tier-${tier.key}${offScale ? ' off-scale' : ''}`} style={{ '--lvl': shown / 100 }}>
       <div className="thermo-glass" aria-hidden="true">
         <div className="thermo-tube"><i className="thermo-fill" /></div>
         <div className="thermo-bulb" />
-        {cracked && (
-          <>
-            <svg className="thermo-crack" viewBox="0 0 40 30"><path d="M20 22 L14 12 L16 6 M20 22 L25 14 L23 7 L27 2 M20 22 L9 18 M20 22 L32 19" /></svg>
-            <div className="thermo-spray">{Array.from({ length: 12 }, (_, i) => <i key={i} style={{ '--a': `${-150 + i * 10}deg`, '--d': `${(i % 4) * 40}ms` }} />)}</div>
-          </>
-        )}
       </div>
       <ol className="thermo-scale" aria-hidden="true">
         {TIERS.map((t) => (
@@ -81,7 +76,7 @@ function Thermometer({ value, broke = false, delay = 250 }) {
         ))}
       </ol>
       <div className="thermo-read" role="img" aria-label={`${Math.round(Math.min(100, target))} degrees: ${broke ? TOO_CLEVER.name : tierFor(target).name}`}>
-        <b className="mono">{Math.round(shown)}<span>°</span></b>
+        <b className="mono">{Math.round(shown)}{offScale && <em>+</em>}<span>°</span></b>
         <div className="tier-name">{tier.name}</div>
       </div>
     </div>
@@ -249,7 +244,6 @@ export default function TempCheck() {
     if (status?.take?.id === focusId && status.neighbors?.length) return status.neighbors;
     return run?.take.id === focusId ? run.neighbors : [];
   }, [status, focusId, run]);
-  const myPrediction = focusTake?.prediction ?? (run?.take.id === focusId ? run.prediction : null);
 
   const allTakes = useMemo(() => {
     if (!data) return [];
@@ -389,22 +383,23 @@ export default function TempCheck() {
     else { loadMine(); setPhase('mine'); }
   }, [idx, warmup.length, canAdd, loadMine]);
 
-  // ---- drop (one take per browser): write, then one-tap prediction ----
+  // ---- drop (one take per browser): write it, then straight to its temperature ----
   const shuffleTopic = () => setTopic((t) => TOPIC_KEYS[(TOPIC_KEYS.indexOf(t) + 1 + Math.floor(Math.random() * (TOPIC_KEYS.length - 1))) % TOPIC_KEYS.length]);
   const toPredict = (e) => {
     e?.preventDefault();
     if (draft.trim().length < 6) return;
     setPlaceError(null);
     setDropStep('predict');
+    submitTake();
   };
-  const submitTake = async (side) => {
+  const submitTake = async () => {
     const text = draft.trim();
     if (!text) return;
     setPlaceError(null);
     setPhase('placing');
     const started = performance.now();
     try {
-      const pred = PREDICT[side];
+      const pred = null; // no prediction step: everyone wants it hot
       const r = await fetch('/api/place', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, prediction: pred, topic }) });
       const json = await r.json();
       if (r.status === 429) { await loadMine(); setPhase('mine'); return; }
@@ -428,6 +423,7 @@ export default function TempCheck() {
       try { const q = new URLSearchParams(window.location.search); q.set('take', json.take.id); window.history.replaceState(null, '', `${window.location.pathname}?${q}`); } catch {}
     } catch {
       setPlaceError('Network hiccup. Try again.');
+      setDropStep('write');
       setPhase('drop');
     }
   };
@@ -570,24 +566,16 @@ export default function TempCheck() {
               onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) toPredict(e); }} aria-label="Your opinion" />
             <div className="field-meta mono"><span>NO NAMES. NO ACCOUNTS.</span><span>{draft.length} / {MAX_LEN}</span></div>
             {placeError && <p className="error" role="alert">{placeError}</p>}
-            <button className="btn primary wide" type="submit" disabled={draft.trim().length < 6}>Next<span className="arrow">→</span></button>
+            <button className="btn primary wide" type="submit" disabled={draft.trim().length < 6}>Take its temperature<span className="arrow">→</span></button>
           </form>
         </section>
       )}
 
       {(phase === 'drop' || phase === 'placing') && dropStep === 'predict' && (
         <section className="panel drop predict" ref={panelRef}>
-          <div className="eyebrow"><span>02 — ADD YOURS</span>{phase === 'drop' && <button className="close mono" onClick={() => setDropStep('write')}>EDIT</button>}</div>
+          <div className="eyebrow"><span>02 — ADD YOURS</span></div>
           <blockquote className="take-text own">{draft.trim()}</blockquote>
-          {phase === 'drop' ? (
-            <>
-              <h2>How hot will it run?</h2>
-              <div className="choice tall" role="group" aria-label="Your prediction">
-                <button className="btn" onClick={() => submitTake('blend')}><span className="swatch-dot blend" />Cool</button>
-                <button className="btn" onClick={() => submitTake('stand')}><span className="swatch-dot stand" />Hot</button>
-              </div>
-            </>
-          ) : (
+          {phase === 'placing' && (
             <div className="placing mono" aria-live="polite">
               <div><span>KEEPING IT ANONYMOUS</span><i /></div>
               <div><span>READING IT</span><i /></div>
@@ -617,7 +605,6 @@ export default function TempCheck() {
               <Thermometer key={focusTake.id} value={ownS} broke={ownTier.key === 'clever'} />
               <p className="count-line stagger s2">{countLine}</p>
               <p className="tier-line stagger s2">{owner ? ownTier.own : ownTier.vote}</p>
-              {myPrediction != null && <p className="tier-line dimtext stagger s3">{predictionLine(myPrediction, ownS)}</p>}
               <div className="live-status stagger s3" aria-live="polite">
                 <i className={live ? 'on' : ''} />
                 <span className="micro">SO FAR</span>
