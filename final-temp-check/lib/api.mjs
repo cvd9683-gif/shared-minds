@@ -9,7 +9,7 @@ import { store, storageStatus, firebaseConfigured } from './store.mjs';
 import { getRuntimeUserTestTakes } from './usertest.mjs';
 import { curateWarmup } from './warmup.mjs';
 import { TOPICS } from './standout.mjs';
-import { nextAllowedAt } from './anon.mjs';
+import { hasPlaced } from './anon.mjs';
 
 export const MAX_LEN = 140;
 export const MIN_LEN = 6;
@@ -147,11 +147,10 @@ export function cleanText(text) {
 }
 
 export async function place(body, { persist = true, anon = null, now = Date.now() } = {}) {
-  // one take per person per rolling 24 hours (tracked by the anonymous cookie)
+  // one take per person, ever (tracked by the anonymous cookie)
   if (anon) {
     const st = await store.getState();
-    const nextAt = nextAllowedAt(st.takes.filter((t) => t.anon === anon), now);
-    if (nextAt) return { status: 429, body: { error: 'daily_limit', nextAt, message: 'One take a day. Your next one unlocks soon.' } };
+    if (hasPlaced(st.takes.filter((t) => t.anon === anon))) return { status: 429, body: { error: 'one_take', message: 'One take each. Yours is already on the map.' } };
   }
   const text = cleanText(body?.text);
   if (!text) return { status: 400, body: { error: 'empty', message: 'Write a take first.' } };
@@ -223,7 +222,7 @@ export async function place(body, { persist = true, anon = null, now = Date.now(
 }
 
 // "My Takes": the takes this anonymous cookie wrote (plus ids this browser remembers from
-// before the cookie existed), newest first, with live counts and when the next take unlocks.
+// before the cookie existed), newest first, with live counts. One take each, so canAdd is false once there is one.
 export async function mine({ anon = null, ids = [], now = Date.now() } = {}) {
   const g = await gather();
   const idSet = new Set(ids.filter((i) => /^u[0-9a-f]{12}$/.test(i)));
@@ -233,6 +232,6 @@ export async function mine({ anon = null, ids = [], now = Date.now() } = {}) {
     const t = byId.get(r.id);
     return { ...pub(t), topic: t.topic || null, createdAt: r.createdAt, prediction: r.prediction ?? null, votes: t.agreeCount + t.disagreeCount, kind: 'user' };
   }).sort((a, b) => b.createdAt - a.createdAt);
-  const nextAt = nextAllowedAt(raw.filter((t) => anon && t.anon === anon), now);
-  return { status: 200, body: { takes, nextAt, canAdd: !nextAt } };
+  void now;
+  return { status: 200, body: { takes, canAdd: !hasPlaced(raw) } };
 }

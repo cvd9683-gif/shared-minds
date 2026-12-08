@@ -1,7 +1,8 @@
 // One measure, one metaphor: how HOT is a take?
 // The reading runs 0° (everyone already thinks it) to 100° (nobody does).
 // - With enough votes it is the crowd: 100 − agree %.
-// - Before that it is the map: how few takes sit near it (heat percentile).
+// - Before that it is the map: how few takes sit near it (heat percentile). A visitor's new take
+//   starts hot instead: only its author has said it.
 // The two are blended while votes come in, so a take's reading never jumps.
 // Shared by the server, the map renderer and the UI so every screen uses the same words.
 
@@ -42,9 +43,15 @@ export const clamp100 = (v) => Math.max(0, Math.min(100, v));
 
 export function votesOf(t) { return (t?.agreeCount || 0) + (t?.disagreeCount || 0); }
 
+// A brand-new take written by a visitor has one believer: its author. 1 of 1 means nobody else
+// has said it yet, so it starts hot (inside the Hot band, nudged by how lonely its spot on the map
+// is) and settles as real votes arrive.
+export const isNewKind = (t) => t?.kind === 'user' || t?.source === 'visitor' || t?.source === 'usertest';
+export const hotStart = (t) => 60 + 0.14 * clamp100(t?.heatPercentile ?? 50);
+
 export function standOut(t) {
   if (!t) return 50;
-  const map = clamp100(t.heatPercentile ?? 50);
+  const map = isNewKind(t) ? hotStart(t) : clamp100(t.heatPercentile ?? 50);
   const n = votesOf(t);
   if (!n || t.agreePct == null) return map;
   const crowd = clamp100(100 - t.agreePct);

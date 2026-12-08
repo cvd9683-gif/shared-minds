@@ -1,9 +1,8 @@
 // Anonymous identity: a random id in an httpOnly cookie. No names, no accounts.
-// It only links a browser to the takes it wrote, for "My Takes" and the daily limit.
+// It only links a browser to the takes it wrote, for "My Takes" and the one-take limit.
 import crypto from 'node:crypto';
 
 export const ANON_COOKIE = 'tc_anon';
-export const DAY_MS = 24 * 3600 * 1000;
 const ONE_YEAR = 365 * 24 * 3600;
 
 export function readAnon(req) {
@@ -25,8 +24,5 @@ export function anonCookie(req, id, { clear = false } = {}) {
   ].filter(Boolean).join('; ');
 }
 
-// When can this person add their next take? (rolling 24 hours after the last one)
-export function nextAllowedAt(takes, now = Date.now()) {
-  const last = takes.reduce((m, t) => Math.max(m, t.createdAt || 0), 0);
-  return last && now - last < DAY_MS ? last + DAY_MS : null;
-}
+// One take per person, ever: has this anonymous id already placed one?
+export const hasPlaced = (takes) => takes.length > 0;

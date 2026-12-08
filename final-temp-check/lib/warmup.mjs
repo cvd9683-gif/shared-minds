@@ -1,10 +1,11 @@
-// Curated 6-take warm-up sequence.
-// - "Deciding" seeds (Cathy's PG controversial set, isDeciding) are always eligible: with no
-//   visitor takes, 3 of them rotate in beside the classic opener + 2 classic starters; as the
-//   visitor pool grows they shrink to 1 slot. Without deciding seeds: the classic 6, in order.
-// - Otherwise: up to 3 (or 4, once the pool has 6+) visitor/User-Test/internet takes, weighted toward
-//   recent and under-voted ones, mixed with evenly spaced classic starters. The first classic
-//   take (easy consensus) always opens; the rest run from high agreement to low agreement/rare.
+// Curated 6-take warm-up sequence. Every take but one already has real opinions on it, so each
+// reveal shows a real split; exactly one is NEW (under 5 votes) so new takes still collect votes.
+// - The NEW slot: a visitor/User Test take with under 5 votes (recent and least-voted first);
+//   if there is none, an internet-argument take.
+// - Up to 2 visitor/User Test takes that already have 5+ votes.
+// - "Deciding" seeds (Cathy's PG controversial set, isDeciding) fill up to 3 slots.
+// - Classic starters fill the rest. The first classic take (easy consensus) always opens; the rest
+//   run from high agreement to low agreement/rare. Without any of the above: the classic 6.
 import { normText } from './usertest.mjs';
 
 export function classicIndices(n) {
@@ -27,11 +28,13 @@ export function arcKey(t) {
   return (t.agreePct ?? est) * w + est * (1 - w);
 }
 
+export const NEW_SLOTS = 1;
+
 export function curateWarmup({ classic, deciding = [], visitor = [], usertest = [], exclude = [], rng = Math.random, now = Date.now() }) {
   const ex = new Set(exclude);
   const classicText = new Set(classic.map((c) => normText(c.text)));
   const seen = new Set();
-  const pool = [], net = [];
+  const voted = [], fresh = [], net = [];
   const recentVisitors = [...visitor].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 40);
   for (const t of [...recentVisitors, ...usertest]) {
     const n = normText(t.text);
@@ -42,8 +45,9 @@ export function curateWarmup({ classic, deciding = [], visitor = [], usertest = 
       const ageH = Math.max(0, (now - (t.createdAt || now)) / 3.6e6);
       w = 1 + 2 * Math.exp(-ageH / 12);
     } else w = 1.4;
-    w *= 1 + 1 / (1 + votes(t) / 5); // under-voted takes need votes
-    (t.source === 'internet' ? net : pool).push({ t, w });
+    if (t.source === 'internet') net.push({ t, w });
+    else if (votes(t) >= 5) voted.push({ t, w });
+    else fresh.push({ t, w: w * (1 + 1 / (1 + votes(t))) }); // fewest votes first
   }
   const tag = (t, source) => ({ ...t, source, isWarmup: true });
   const decide = [];
@@ -53,31 +57,32 @@ export function curateWarmup({ classic, deciding = [], visitor = [], usertest = 
     seen.add(n);
     decide.push(t);
   }
-  if (!pool.length && !decide.length && !net.length) return classic.map((c, i) => ({ ...tag(c, 'seed'), warmupOrder: i + 1 }));
+  if (!voted.length && !fresh.length && !decide.length && !net.length) return classic.map((c, i) => ({ ...tag(c, 'seed'), warmupOrder: i + 1 }));
 
-  const slots = Math.min(pool.length, pool.length >= 6 ? 4 : 3);
-  const dSlots = Math.min(decide.length, Math.max(1, 3 - slots), 5 - slots);
-  const dBag = [...decide], dPicked = [];
-  for (let s = 0; s < dSlots; s++) dPicked.push(dBag.splice(Math.floor(rng() * dBag.length), 1)[0]);
   const draw = (bag) => {
     const total = bag.reduce((a, b) => a + b.w, 0);
     let r = rng() * total, k = 0;
     while (k < bag.length - 1 && r > bag[k].w) { r -= bag[k].w; k++; }
     return bag.splice(k, 1)[0].t;
   };
-  const picked = [];
-  for (let s = 0; s < slots; s++) picked.push(draw(pool));
-  const starters = classicIndices(6 - slots - dSlots).map((i) => classic[i]);
-  // Internet-argument takes stand in for up to two classic starters (never the opener), so they
-  // collect real votes without pushing out real people's takes or the deciding set.
-  const netSlots = Math.min(net.length, 2, starters.length - 1);
-  for (let s = 0; s < netSlots; s++) picked.push(draw(net));
-  starters.splice(starters.length - netSlots, netSlots);
+  const newBag = fresh.length ? fresh : net;
+  const newPicked = [];
+  const nNew = Math.min(NEW_SLOTS, newBag.length), nVoted = Math.min(voted.length, 2);
+  for (let s = 0; s < nNew; s++) newPicked.push({ ...draw(newBag), isNew: true });
+  const vPicked = [];
+  for (let s = 0; s < nVoted; s++) vPicked.push(draw(voted));
+  const room = 5 - newPicked.length - vPicked.length; // slots after the opener
+  const dSlots = Math.min(decide.length, 3, room);
+  const dBag = [...decide], dPicked = [];
+  for (let s = 0; s < dSlots; s++) dPicked.push(dBag.splice(Math.floor(rng() * dBag.length), 1)[0]);
+  const starters = classicIndices(1 + room - dSlots).map((i) => classic[i]);
   const [opener, ...restClassic] = starters;
+  const src = (t) => (t.source === 'internet' ? 'seed' : t.source === 'usertest' || t.kind === 'usertest' ? 'usertest' : 'visitor');
   const rest = [
     ...restClassic.map((c) => tag(c, 'seed')),
     ...dPicked.map((t) => ({ ...tag(t, 'seed'), deciding: true })),
-    ...picked.map((t) => tag(t, t.source === 'internet' ? 'seed' : t.source === 'usertest' || t.kind === 'usertest' ? 'usertest' : 'visitor'))
+    ...vPicked.map((t) => tag(t, src(t))),
+    ...newPicked.map((t) => tag(t, src(t)))
   ].sort((a, b) => arcKey(b) - arcKey(a));
   return [tag(opener, 'seed'), ...rest].map((t, i) => ({ ...t, warmupOrder: i + 1 }));
 }
