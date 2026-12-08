@@ -4,7 +4,7 @@ import { ThermalMap, fmtCoord } from './thermal-map.js';
 import { computePath } from '../lib/path.mjs';
 import { heatColor, setLook } from './palette.js';
 import { RUN_KEY, serializeRun, parseRun } from '../lib/temperature.mjs';
-import { TIERS, TOO_CLEVER, VOTES_FOR_CROWD, TOPICS, TOPIC_KEYS, PROMPT_EXAMPLES, standOut, tierFor, nearbyCount, votesOf } from '../lib/standout.mjs';
+import { TIERS, TOO_CLEVER, VOTES_FOR_CROWD, TOPICS, TOPIC_KEYS, PROMPT_EXAMPLES, standOut, tierFor, votesOf, isNewKind } from '../lib/standout.mjs';
 import Legend from './Legend.jsx';
 
 const MAX_LEN = 140;
@@ -14,10 +14,12 @@ function readRun() { try { return parseRun(localStorage.getItem(RUN_KEY)); } cat
 const readList = (k) => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch { return []; } };
 const myIds = () => readList('tc-mine');
 const votedIds = () => readList('tc-voted');
-function fmtWait(at) {
-  const total = Math.ceil(Math.max(0, at - Date.now()) / 6e4);
-  const h = Math.floor(total / 60), m = total % 60;
-  return h ? `${h}h ${m}m` : `${m}m`;
+const readChoices = () => { try { return JSON.parse(localStorage.getItem('tc-choice') || '{}') || {}; } catch { return {}; } };
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+// "With the majority." etc. for the side you are on (null under 5 votes: 1 of 1 is not a majority).
+function standOf(side, total) {
+  if (total < VOTES_FOR_CROWD) return null;
+  return side * 2 > total ? 'With the majority.' : side * 2 < total ? 'In the minority.' : 'Right in the middle.';
 }
 
 // Counts up to a number once, in step with the flock filling in.
@@ -94,6 +96,28 @@ function Thermometer({ value, votes = 0, broke = false, delay = 250 }) {
   );
 }
 
+// The split: how the room actually voted, as one bar. Agree runs cool, disagree runs hot (the same
+// direction as the thermometer). Your side, when you voted, is the bright one and is marked YOU.
+function Split({ agree = 0, disagree = 0, side = null, className = '' }) {
+  const n = agree + disagree;
+  const [on, setOn] = useState(false);
+  useEffect(() => { const id = requestAnimationFrame(() => setOn(true)); return () => cancelAnimationFrame(id); }, []);
+  if (!n) return null;
+  const pa = Math.round((agree / n) * 100);
+  return (
+    <div className={`split${side ? ' has-side' : ''} ${className}`} role="img" aria-label={`${agree} agree, ${disagree} disagree${side ? `; you ${side}d` : ''}`}>
+      <div className="split-bar" aria-hidden="true">
+        <i className={`a${side === 'agree' ? ' you' : ''}`} style={{ width: on ? `${pa}%` : '50%' }} />
+        <i className={`d${side === 'disagree' ? ' you' : ''}`} style={{ width: on ? `${100 - pa}%` : '50%' }} />
+      </div>
+      <div className="split-legend mono" aria-hidden="true">
+        <span className={side === 'agree' ? 'you' : ''}>{side === 'agree' && <em>YOU · </em>}AGREE {agree} <small>{pa}%</small></span>
+        <span className={side === 'disagree' ? 'you' : ''}>{side === 'disagree' && <em>YOU · </em>}DISAGREE {disagree} <small>{100 - pa}%</small></span>
+      </div>
+    </div>
+  );
+}
+
 // Where you stand: count the people on your side of the vote (your vote included), and say
 // whether that is the majority. The degrees above are the share who disagree.
 function VoteReveal({ reveal, last, onNext }) {
@@ -101,12 +125,15 @@ function VoteReveal({ reveal, last, onNext }) {
   const side = agreed ? reveal.agreeCount : reveal.total - reveal.agreeCount;
   const shown = useCountUp(side, 900, 120);
   const few = reveal.total < VOTES_FOR_CROWD;
-  const stand = few ? null : side * 2 > reveal.total ? 'With the majority.' : side * 2 < reveal.total ? 'In the minority.' : 'Right in the middle.';
+  const stand = standOf(side, reveal.total);
   return (
     <div className="reveal" aria-live="polite">
       <Thermometer value={reveal.standOut} votes={reveal.total} />
+      <Split className="stagger s1" agree={reveal.agreeCount} disagree={reveal.total - reveal.agreeCount} side={reveal.choice} />
       <p className="count-line stagger s1">{stand && <><strong>{stand}</strong> </>}<b className="mono">{shown}</b> of {reveal.total} {agreed ? 'agreed' : 'disagreed'}, like you.</p>
-      <p className="tier-line stagger s2">{few ? `Needs more votes. This is where the map puts it for now; the reading firms up at ${VOTES_FOR_CROWD}.` : reveal.tier.vote}</p>
+      <p className="tier-line stagger s2">{few
+        ? (reveal.fresh ? `A new take. New takes start hot and settle as people vote; yours just counted. It gets a real reading at ${VOTES_FOR_CROWD} votes.` : `Needs more votes. This is where the map puts it for now; the reading firms up at ${VOTES_FOR_CROWD}.`)
+        : reveal.tier.vote}</p>
       <button className="btn primary wide stagger s3" onClick={onNext} autoFocus>{last ? 'Add your own' : 'Next take'}<span className="arrow">→</span></button>
     </div>
   );
@@ -115,6 +142,7 @@ function VoteReveal({ reveal, last, onNext }) {
 export default function TempCheck() {
   const canvasRef = useRef(null);
   const mapRef = useRef(null);
+  const selectRef = useRef(null);
   const panelRef = useRef(null);
   const readoutRef = useRef(null);
   const swatchRef = useRef(null);
@@ -135,7 +163,8 @@ export default function TempCheck() {
   const [statusError, setStatusError] = useState(null);
   const [fresh, setFresh] = useState(false);    // landed this session
   const [showCard, setShowCard] = useState(true);
-  const [pathOn, setPathOn] = useState(false);
+  const [jIdx, setJIdx] = useState(0);          // stop in the "my 6 votes" journey
+  const [choices, setChoices] = useState({});   // how this browser voted, by take id
   const [hover, setHover] = useState(null);
   const [warmSeq, setWarmSeq] = useState(null);
   const [blind, setBlind] = useState(false);
@@ -151,7 +180,8 @@ export default function TempCheck() {
   const current = warmup[idx];
   const mineIds = useMemo(() => new Set((mine?.takes || []).map((t) => t.id)), [mine]);
   const owner = Boolean(focusId && (mineIds.has(focusId) || run?.take.id === focusId));
-  const canAdd = mine ? mine.canAdd : true;
+  const canAdd = (mine ? mine.canAdd : true) && !run; // one take each
+  const myTakeId = run?.take.id || mine?.takes[0]?.id || null;
 
   // My Takes for this browser, plus how many votes arrived since the last look
   const loadMine = useCallback(async () => {
@@ -178,13 +208,14 @@ export default function TempCheck() {
     setTopic(TOPIC_KEYS[Math.floor(Math.random() * TOPIC_KEYS.length)]);
     const reset = q.get('reset') === '1';
     if (reset) {
-      try { for (const k of [RUN_KEY, 'tc-mine', 'tc-voted', 'tc-seen']) localStorage.removeItem(k); } catch {}
+      try { for (const k of [RUN_KEY, 'tc-mine', 'tc-voted', 'tc-seen', 'tc-choice']) localStorage.removeItem(k); } catch {}
       q.delete('reset');
       const qs = q.toString();
       window.history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : ''));
     }
     const r = readRun();
     setRun(r);
+    setChoices(readChoices());
     const t = q.get('take');
     (async () => {
       if (reset) await fetch('/api/mine', { method: 'DELETE' }).catch(() => {});
@@ -254,8 +285,9 @@ export default function TempCheck() {
     const m = mine?.takes.find((t) => t.id === focusId);
     if (m) return m;
     if (run?.take.id === focusId) return { ...run.take, kind: 'user', agreeCount: 0, disagreeCount: 0, agreePct: null, votes: null };
-    return null;
-  }, [status, focusId, mine, run]);
+    const d = data && [...data.seeds, ...data.userTakes].find((t) => t.id === focusId);
+    return d || null;
+  }, [status, focusId, mine, run, data]);
   const focusNeighbors = useMemo(() => {
     if (status?.take?.id === focusId && status.neighbors?.length) return status.neighbors;
     return run?.take.id === focusId ? run.neighbors : [];
@@ -275,6 +307,7 @@ export default function TempCheck() {
     setLook(new URLSearchParams(window.location.search).get('look'));
     const m = new ThermalMap(canvasRef.current, {
       onHover: (h) => setHover(h),
+      onSelect: (t) => selectRef.current?.(t),
       onPointerWorld: (x, y, z, heat) => {
         if (readoutRef.current) readoutRef.current.textContent = `X ${fmtCoord(x)}   Y ${fmtCoord(y)}   ${heat == null ? 'EMPTY' : tierFor(heat * 100).short}   Z ${z.toFixed(2)}`;
         if (swatchRef.current) swatchRef.current.style.background = heat == null ? 'transparent' : heatColor(heat);
@@ -344,9 +377,9 @@ export default function TempCheck() {
     return () => cancelAnimationFrame(id);
   }, [reveal, phase, revealed, panelLeader]);
 
-  // ---- Step 3: zoom-in landing reveal, optional 6-vote path ----
-  const pathSteps = useMemo(() => (owner && run?.steps?.length > 1 ? run.steps : null), [owner, run]);
-  const landingKey = phase === 'landed' || phase === 'explore' ? `${focusTake?.id || ''}|${pathOn}` : '';
+  // ---- Step 3: zoom-in landing reveal (your take, or any take you tap on the map) ----
+  const pathSteps = useMemo(() => (run?.steps?.length > 1 ? run.steps : null), [run]);
+  const landingKey = phase === 'landed' || phase === 'explore' ? focusTake?.id || '' : '';
   const landingOn = Boolean(landingKey && focusTake && dataReady);
   useEffect(() => {
     const m = mapRef.current;
@@ -354,20 +387,31 @@ export default function TempCheck() {
     if (!landingOn) { m.setLanding(null); m.setPath(null); m.setOwn(null); return; }
     const t = m.byId?.get(focusTake.id) || focusTake;
     const mobile = isMobile();
-    if (pathOn && pathSteps) {
-      m.setLanding(null); m.setOwn(null);
-      const steps = pathSteps.map((s) => ({ ...s, take: s.take && (m.byId?.get(s.take.id) || s.take) }));
-      m.setPath(steps);
-      const pts = [...steps, ...steps.filter((s) => s.take).map((s) => s.take)];
-      m.fitPoints(pts, mobile ? { x0: 0.1, x1: 0.9, y0: 0.1, y1: 0.36 } : { x0: 0.05, x1: 0.62, y0: 0.14, y1: 0.84 }, 2.2, 1400);
-      m.playPath(null, { fast: true });
-    } else {
-      m.setPath(null); m.setOwn(null);
-      m.setLanding(t, focusNeighbors);
-      const cardW = 420;
-      m.flyTo(t.x, t.y, mobile ? 2.6 : 3.1, { screenX: mobile ? m.w * 0.5 : Math.min(m.w * 0.38, m.w - cardW - 260), screenY: mobile ? m.h * 0.2 : m.h * 0.5, duration: 1900 });
-    }
+    m.setPath(null); m.setOwn(null);
+    m.setLanding(t, focusNeighbors);
+    const cardW = 420;
+    m.travelTo(t.x, t.y, mobile ? 2.8 : 3.4, { screenX: mobile ? m.w * 0.5 : Math.min(m.w * 0.38, m.w - cardW - 260), screenY: mobile ? m.h * 0.2 : m.h * 0.5, duration: 1900, lift: m.view.zoom > 2 ? 1.8 : 1 });
   }, [landingOn, landingKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ---- "My 6 votes": a trip from take to take, zoomed in, then home to your own ----
+  const stops = useMemo(() => (pathSteps ? pathSteps.map((s, i) => ({ ...s, i })).filter((s) => s.take) : []), [pathSteps]);
+  const takeById = useMemo(() => new Map(allTakes.map((t) => [t.id, t])), [allTakes]);
+  useEffect(() => {
+    const m = mapRef.current;
+    if (!m || phase !== 'journey' || !stops.length) return;
+    const st = stops[Math.min(jIdx, stops.length - 1)];
+    const t = m.byId?.get(st.take.id) || st.take;
+    const mobile = isMobile();
+    m.setLanding(null); m.setOwn(null); m.setFocus(null);
+    m.setPath(pathSteps.slice(0, st.i + 1).map((s) => ({ ...s, take: s.take && (m.byId?.get(s.take.id) || s.take) })));
+    m.showFullPath();
+    m.travelTo(t.x, t.y, mobile ? 3 : 3.8, {
+      screenX: mobile ? m.w * 0.5 : Math.min(m.w * 0.38, m.w - 420 - 260), screenY: mobile ? m.h * 0.2 : m.h * 0.5,
+      duration: 2300, lift: 2.4
+    });
+    const id = setTimeout(() => m.setFocus(t, panelLeader()), 1700);
+    return () => clearTimeout(id);
+  }, [phase, jIdx, stops]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const m = mapRef.current; if (m?.landing && focusNeighbors?.length) m.landing.neighbors = focusNeighbors; }, [focusNeighbors]);
 
   // ---- warm-up: one tap, then the reveal ----
@@ -376,6 +420,7 @@ export default function TempCheck() {
     setVoting(true);
     setVotes((v) => ({ ...v, [current.id]: choice }));
     try { localStorage.setItem('tc-voted', JSON.stringify([...votedIds().filter((i) => i !== current.id), current.id].slice(-200))); } catch {}
+    rememberChoice(current.id, choice);
     let res;
     try {
       const r = await fetch('/api/vote', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ takeId: current.id, vote: choice }) });
@@ -385,11 +430,32 @@ export default function TempCheck() {
       const a = current.agreeCount + (choice === 'agree' ? 1 : 0), d = current.disagreeCount + (choice === 'disagree' ? 1 : 0);
       res = { agreeCount: a, disagreeCount: d, agreePct: Math.round((a / (a + d)) * 1000) / 10, offline: true };
     }
-    const counted = { heatPercentile: current.heatPercentile, agreeCount: res.agreeCount, disagreeCount: res.disagreeCount, agreePct: res.agreePct };
+    const counted = { heatPercentile: current.heatPercentile, kind: current.kind, source: current.source, agreeCount: res.agreeCount, disagreeCount: res.disagreeCount, agreePct: res.agreePct };
     const s = standOut(counted);
-    setReveal({ ...res, choice, total: res.agreeCount + res.disagreeCount, standOut: s, tier: tierFor(s) });
+    setReveal({ ...res, choice, total: res.agreeCount + res.disagreeCount, standOut: s, tier: tierFor(s), fresh: isNewKind(counted) });
     setVoting(false);
     mapRef.current?.updateTake(current.id, counted);
+  };
+
+  const rememberChoice = (id, choice) => setChoices((c) => {
+    const n = { ...c, [id]: choice };
+    try { localStorage.setItem('tc-choice', JSON.stringify(Object.fromEntries(Object.entries(n).slice(-300)))); } catch {}
+    return n;
+  });
+  // vote on any take from its card on the map
+  const voteOn = async (tk, choice) => {
+    if (!tk || choices[tk.id]) return;
+    rememberChoice(tk.id, choice);
+    try {
+      const r = await fetch('/api/vote', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ takeId: tk.id, vote: choice }) });
+      const j = await r.json();
+      if (r.ok) {
+        const patch = { agreeCount: j.agreeCount, disagreeCount: j.disagreeCount, agreePct: j.agreePct };
+        mapRef.current?.updateTake(tk.id, patch);
+        setStatus((st) => (st?.take?.id === tk.id ? { ...st, take: { ...st.take, ...patch, votes: j.agreeCount + j.disagreeCount } } : st));
+      }
+    } catch {}
+    loadStatus(tk.id);
   };
 
   const next = useCallback(() => {
@@ -434,7 +500,7 @@ export default function TempCheck() {
       loadMine();
       setStatus({ take: { ...json.take, prediction: pred }, neighbors: json.neighbors.slice(0, 3) });
       setFocusId(json.take.id);
-      setFresh(true); setShowCard(true); setPathOn(false);
+      setFresh(true); setShowCard(true);
       setPhase('landed');
       try { const q = new URLSearchParams(window.location.search); q.set('take', json.take.id); window.history.replaceState(null, '', `${window.location.pathname}?${q}`); } catch {}
     } catch {
@@ -446,22 +512,42 @@ export default function TempCheck() {
 
   const explore = () => { setShowCard(false); setPhase('explore'); mapRef.current?.flyTo(0, 0, 1, { screenX: isMobile() ? undefined : mapRef.current.w * 0.55, duration: 1400 }); };
   const openCard = () => { setShowCard(true); setPhase('landed'); };
-  const togglePath = () => setPathOn((p) => !p);
   const hasMine = Boolean(mine?.takes.length);
   const openMine = () => {
-    setStatus(null); setFocusId(null); setPathOn(false); setShowCard(true); setFresh(false);
+    setStatus(null); setFocusId(null); setShowCard(true); setFresh(false);
     try { window.history.replaceState(null, '', window.location.pathname); } catch {}
     loadMine();
     setPhase('mine');
   };
   const openTake = (id) => {
-    setStatus(null); setFocusId(id); setPathOn(false); setShowCard(true); setFresh(false); setPhase('landed');
+    setStatus(null); setFocusId(id); setShowCard(true); setFresh(false); setPhase('landed');
     try { window.history.replaceState(null, '', `${window.location.pathname}?take=${id}`); } catch {}
   };
+  // tap a dot on the map: the card becomes that take (vote on it right there)
+  selectRef.current = (tk) => {
+    if (!tk || !['landed', 'explore', 'mine'].includes(phase)) return;
+    setHover(null);
+    const m = mapRef.current; if (m) { m.pinned = null; m.hover = null; }
+    if (tk.id === focusId && phase === 'landed' && showCard) return;
+    if (tk.id !== focusId) setStatus(null);
+    setFocusId(tk.id); setShowCard(true); setFresh(false); setPhase('landed');
+  };
+  const startJourney = () => { setJIdx(0); setShowCard(false); setPhase('journey'); };
+  const endJourney = () => { mapRef.current?.setFocus(null); if (myTakeId) { setStatus(null); setFocusId(myTakeId); } setShowCard(true); setFresh(false); setPhase('landed'); };
+  useEffect(() => {
+    if (phase !== 'journey') return;
+    const onKey = (e) => {
+      if (e.key === 'ArrowRight') setJIdx((j) => Math.min(stops.length - 1, j + 1));
+      else if (e.key === 'ArrowLeft') setJIdx((j) => Math.max(0, j - 1));
+      else if (e.key === 'Escape') endJourney();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [phase, stops.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const addAnother = () => { setDraft(''); setPlaceError(null); setDropStep('write'); setPhase('drop'); };
   const backToMine = openMine;
   const startFresh = () => {
-    setStatus(null); setFocusId(null); setPathOn(false);
+    setStatus(null); setFocusId(null);
     try { window.history.replaceState(null, '', window.location.pathname); } catch {}
     setPhase('intro');
   };
@@ -478,16 +564,39 @@ export default function TempCheck() {
   const live = focusTake && status?.take?.id === focusId;
   const nVotes = live ? votesOf(focusTake) : null;
   const ownS = focusTake ? standOut(focusTake) : null;
-  const ownTier = focusTake ? tierFor(ownS, { own: true, votes: votesOf(focusTake) }) : null;
-  const near = focusTake && allTakes.length ? nearbyCount(focusTake, allTakes) : null;
-  const countLine = !focusTake ? null
-    : nVotes >= VOTES_FOR_CROWD ? `${focusTake.agreeCount} of ${nVotes} people agree with ${owner ? 'you' : 'it'}.`
-    : near === 0 ? `No other take on the map sits near ${owner ? 'yours' : 'this one'}.`
-    : `${near <= 3 ? 'Only ' : ''}${near} of ${Math.max(0, takeCount - 1)} takes sit near ${owner ? 'yours' : 'this one'}.`;
+  const fVotes = focusTake ? votesOf(focusTake) : 0;
+  const ownTier = focusTake ? tierFor(ownS, { own: owner, votes: fVotes }) : null;
+  const myChoice = focusId ? choices[focusId] || votes[focusId] || null : null;
+  const early = Boolean(focusTake) && ownTier.key !== 'clever' && fVotes < VOTES_FOR_CROWD;
+  const freshKind = focusTake ? isNewKind(focusTake) : false;
+  let countLine = null;
+  if (focusTake && owner) {
+    const a = focusTake.agreeCount || 0;
+    countLine = fVotes >= VOTES_FOR_CROWD
+      ? <><strong>{a * 2 > fVotes ? 'Most people are with you.' : a * 2 < fVotes ? 'Most people disagree with you.' : 'Split right down the middle.'}</strong> {a} of {fVotes} agree.</>
+      : fVotes === 0 ? <><strong>1 of 1 so far:</strong> just you.</>
+      : <>Just you and {plural(fVotes, 'vote')} so far. {a} agreed.</>;
+  } else if (focusTake) {
+    const side = myChoice === 'agree' ? focusTake.agreeCount : fVotes - (focusTake.agreeCount || 0);
+    const stand = myChoice ? standOf(side, fVotes) : null;
+    countLine = myChoice
+      ? <>{stand && <><strong>{stand}</strong> </>}{side} of {fVotes} {myChoice === 'agree' ? 'agreed' : 'disagreed'}, like you.</>
+      : fVotes ? <>{focusTake.agreeCount} of {fVotes} agree. Where do you stand?</>
+      : <>No votes yet. Be the first.</>;
+  }
+  const tierLine = !focusTake ? null
+    : early ? (freshKind
+      ? (owner ? 'New takes start hot: right now you\u2019re the only one who has said it. As people vote, it cools off or stays hot.' : `A new take. It starts hot and settles as people vote; it gets a real reading at ${VOTES_FOR_CROWD} votes.`)
+      : `Early read from the map. Once ${VOTES_FOR_CROWD} people vote, it gets a real temperature.`)
+    : owner ? ownTier.own : ownTier.vote;
+  const stop = phase === 'journey' && stops.length ? stops[Math.min(jIdx, stops.length - 1)] : null;
+  const stopTake = stop ? takeById.get(stop.take.id) || stop.take : null;
+  const lastStop = stop && jIdx >= stops.length - 1;
+  const nVoteStops = stops.filter((s) => s.kind === 'vote').length;
   const hoverTier = hover ? tierFor(standOut(hover.take)) : null;
 
   return (
-    <main className={`tc phase-${phase}${pathOn ? ' path-on' : ''}`}>
+    <main className={`tc phase-${phase}`}>
       <canvas ref={canvasRef} className="map" aria-label="Heat map of anonymous hot takes, grouped by topic. Takes most people share run cool; takes almost nobody shares run hot. Drag to pan, scroll or pinch to zoom." />
 
       <header className="chrome-top">
@@ -514,7 +623,7 @@ export default function TempCheck() {
           </ul>
           {loadError && <p className="error">Could not load the map ({loadError}). <button className="link" onClick={load}>Retry</button></p>}
           <button className="btn primary wide" disabled={!data || starting} onClick={begin}>Begin<span className="arrow">→</span></button>
-          <p className="fine mono">ONE TAKE A DAY · NO ACCOUNTS · NO NAMES</p>
+          <p className="fine mono">ONE TAKE EACH · NO ACCOUNTS · NO NAMES</p>
         </section>
       )}
 
@@ -540,10 +649,10 @@ export default function TempCheck() {
             })}
           </ol>
           <div className="mine-actions">
-            <button className="btn primary wide" onClick={begin} disabled={!data || starting}>Vote on more takes<span className="arrow">→</span></button>
-            {mine.canAdd
-              ? <button className="btn wide" onClick={addAnother}>Add today&rsquo;s take</button>
-              : <p className="fine mono">ONE TAKE A DAY · NEXT ONE IN {fmtWait(mine.nextAt).toUpperCase()}</p>}
+            <button className="btn primary wide" onClick={explore}>Explore the map<span className="arrow">→</span></button>
+            {mine.canAdd && !run
+              ? <button className="btn wide" onClick={addAnother}>Add your take</button>
+              : <p className="fine mono">ONE TAKE EACH · TAP ANY DOT ON THE MAP TO VOTE ON IT</p>}
           </div>
         </section>
       )}
@@ -573,7 +682,7 @@ export default function TempCheck() {
 
       {(phase === 'drop' || phase === 'placing') && dropStep === 'write' && (
         <section className="panel drop" ref={panelRef}>
-          <div className="eyebrow"><span>02 — ADD YOURS</span><span className="mono">ONE A DAY</span></div>
+          <div className="eyebrow"><span>02 — ADD YOURS</span><span className="mono">ONE EACH</span></div>
           <h2>Write an opinion about <button type="button" className="topic" onClick={shuffleTopic} aria-label={`Topic: ${TOPICS[topic]}. Tap for another topic`}>{TOPICS[topic]}<span aria-hidden="true">↻</span></button></h2>
           <p className="lede">The one you&rsquo;d think twice about saying out loud.</p>
           <form onSubmit={toPredict}>
@@ -603,9 +712,9 @@ export default function TempCheck() {
       )}
 
       {phase === 'landed' && showCard && focusId && (
-        <section className="panel result" ref={panelRef}>
+        <section key={`card-${focusId}`} className={`panel result${fresh ? '' : ' quick'}`} ref={panelRef}>
           <div className="eyebrow">
-            <span>{owner ? (fresh ? '03 — WHERE YOU LANDED' : '03 — YOUR TAKE') : 'CHECK-BACK'}</span>
+            <span>{owner ? (fresh ? '03 — WHERE YOU LANDED' : '03 — YOUR TAKE') : `ON THE MAP${focusTake && isNewKind(focusTake) ? ' · NEW TAKE' : ''}`}</span>
             <button className="close mono" onClick={explore} aria-label="Hide card">HIDE</button>
           </div>
           {!focusTake && statusError === 'missing' && (
@@ -618,27 +727,38 @@ export default function TempCheck() {
           {focusTake && (
             <>
               <blockquote className="take-text own">{focusTake.text}</blockquote>
-              <Thermometer key={focusTake.id} value={ownS} votes={votesOf(focusTake)} broke={ownTier.key === 'clever'} />
+              <Thermometer key={focusTake.id} value={ownS} votes={fVotes} broke={ownTier.key === 'clever'} delay={fresh ? 250 : 120} />
+              {fVotes > 0 && <Split key={`s${focusTake.id}`} className="stagger s2" agree={focusTake.agreeCount || 0} disagree={fVotes - (focusTake.agreeCount || 0)} side={owner ? null : myChoice} />}
               <p className="count-line stagger s2">{countLine}</p>
-              <p className="tier-line stagger s2">{ownTier.key !== 'clever' && votesOf(focusTake) < VOTES_FOR_CROWD
-                ? `Early read from the map. Once ${VOTES_FOR_CROWD} people vote, ${owner ? 'yours' : 'its'} gets a real temperature.`
-                : owner ? ownTier.own : ownTier.vote}</p>
-              <div className="live-status stagger s3" aria-live="polite">
-                <i className={live ? 'on' : ''} />
-                <span className="micro">SO FAR</span>
-                <b className="mono">{live
-                  ? (nVotes ? `${nVotes} ${nVotes === 1 ? 'vote' : 'votes'} · ${focusTake.agreeCount} agreed` : 'No votes yet')
-                  : statusError ? 'Live count unavailable' : '…'}</b>
-              </div>
-              <div className="checkback stagger s3">
-                <span className="micro">CHECK BACK LATER · ANONYMOUS LINK</span>
-                <div className="checkback-row">
-                  <input id="checkback" className="mono" readOnly value={checkUrl} onFocus={(e) => e.target.select()} aria-label="Check-back link" />
-                  <button className="btn small" onClick={copyLink}>{copied ? 'Copied' : 'Copy'}</button>
+              <p className="tier-line stagger s2">{tierLine}</p>
+              {owner ? (
+                <>
+                  <div className="live-status stagger s3" aria-live="polite">
+                    <i className={live ? 'on' : ''} />
+                    <span className="micro">SO FAR</span>
+                    <b className="mono">{live
+                      ? (nVotes ? `${plural(nVotes, 'vote')} · ${focusTake.agreeCount} agreed` : 'No votes yet')
+                      : statusError ? 'Live count unavailable' : '…'}</b>
+                  </div>
+                  <div className="checkback stagger s3">
+                    <span className="micro">CHECK BACK LATER · ANONYMOUS LINK</span>
+                    <div className="checkback-row">
+                      <input id="checkback" className="mono" readOnly value={checkUrl} onFocus={(e) => e.target.select()} aria-label="Check-back link" />
+                      <button className="btn small" onClick={copyLink}>{copied ? 'Copied' : 'Copy'}</button>
+                    </div>
+                  </div>
+                </>
+              ) : !myChoice && (
+                <div className="choice stagger s3" role="group" aria-label="Your vote">
+                  <button className="btn" onClick={() => voteOn(focusTake, 'agree')}>Agree</button>
+                  <button className="btn" onClick={() => voteOn(focusTake, 'disagree')}>Disagree</button>
                 </div>
-              </div>
+              )}
               <div className="row stagger s3">
-                {hasMine ? <button className="btn" onClick={openMine}>My takes ({mine.takes.length})</button> : <button className="btn" onClick={startFresh}>Take it</button>}
+                {owner
+                  ? (pathSteps ? <button className="btn" onClick={startJourney}>Replay my {nVoteStops} votes</button> : <button className="btn" onClick={openMine}>My take</button>)
+                  : myTakeId ? <button className="btn" onClick={() => openTake(myTakeId)}>Back to my take</button>
+                  : <button className="btn" onClick={startFresh}>Take the temp check</button>}
                 <button className="btn primary" onClick={explore}>Explore the map<span className="arrow">→</span></button>
               </div>
             </>
@@ -646,11 +766,41 @@ export default function TempCheck() {
         </section>
       )}
 
+      {phase === 'journey' && stop && (
+        <section key={`j${jIdx}`} className="panel result journey" ref={panelRef}>
+          <div className="eyebrow">
+            <span>{stop.kind === 'own' ? 'WHERE YOUR VOTES LED' : `YOUR VOTES · ${String(jIdx + 1).padStart(2, '0')}`}</span>
+            <span className="mono">{jIdx + 1} / {stops.length}</span>
+          </div>
+          <div className="progress" style={{ gridTemplateColumns: `repeat(${stops.length}, 1fr)` }}>{stops.map((s, i) => <i key={i} className={i < jIdx ? 'done' : i === jIdx ? 'now' : ''} />)}</div>
+          <blockquote className="take-text own">{stopTake.text}</blockquote>
+          {stop.kind === 'vote' ? (() => {
+            const ag = stopTake.agreeCount || 0, n = votesOf(stopTake);
+            const side = stop.vote === 'agree' ? ag : n - ag;
+            const stand = standOf(side, n);
+            return (
+              <>
+                <p className="you-said mono"><i className={stop.vote} />YOU {stop.vote === 'agree' ? 'AGREED' : 'DISAGREED'}</p>
+                <Split agree={ag} disagree={n - ag} side={stop.vote} />
+                <p className="count-line">{stand && <><strong>{stand}</strong> </>}{side} of {n} {stop.vote === 'agree' ? 'agreed' : 'disagreed'}, like you.</p>
+                <p className="tier-line dim">{stop.vote === 'agree' ? 'Agreeing pulled your line toward this take.' : 'Disagreeing pushed your line away from it.'}</p>
+              </>
+            );
+          })() : (
+            <p className="tier-line">Your {nVoteStops} votes drew this line across the map. It ends here, at the take you wrote.</p>
+          )}
+          <div className="row">
+            <button className="btn" onClick={() => (jIdx ? setJIdx((j) => j - 1) : endJourney())}>{jIdx ? '← Back' : 'Close'}</button>
+            <button className="btn primary" onClick={() => (lastStop ? endJourney() : setJIdx((j) => j + 1))}>{lastStop ? 'See your take' : 'Next stop'}<span className="arrow">→</span></button>
+          </div>
+        </section>
+      )}
+
       {(phase === 'explore' || (phase === 'landed' && !showCard)) && (
         <nav className="dock">
-          {focusTake && <button className="btn small" onClick={openCard}>{owner ? 'Your take' : 'This take'}</button>}
-          {pathSteps && <button className={`btn small ${pathOn ? 'selected' : ''}`} onClick={togglePath} aria-pressed={pathOn}>{pathOn ? 'Hide my votes' : 'My 6 votes'}</button>}
-          {hasMine ? <button className="btn small" onClick={openMine}>My takes</button> : <button className="btn small" onClick={startFresh}>Take the temp check</button>}
+          {myTakeId ? <button className="btn small" onClick={() => openTake(myTakeId)}>Your take</button> : focusTake && <button className="btn small" onClick={openCard}>This take</button>}
+          {pathSteps && <button className="btn small" onClick={startJourney}>My {nVoteStops} votes</button>}
+          {!myTakeId && <button className="btn small" onClick={startFresh}>Take the temp check</button>}
         </nav>
       )}
 

@@ -152,7 +152,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
 /* result card (right) */
 .panel.result { left: auto; right: 28px; width: 396px; padding: 18px 24px 20px; gap: 0; top: 70px; transform: none; max-height: calc(100vh - 92px); animation: card-in 480ms cubic-bezier(.2,.7,.2,1); }
 @keyframes card-in { from { opacity: 0; transform: translateX(10px); } }
-.phase-landed .controls { visibility: hidden; }
+.phase-landed .controls, .phase-journey .controls { visibility: hidden; }
 .panel.result > * + * { margin-top: 14px; }
 .panel.result .take-text.own { font-size: 23px; line-height: 1.15; margin: 0; }
 .panel.result .coords { display: flex; gap: 18px; font-size: 10px; color: var(--ink-3); letter-spacing: 0.04em; margin-top: 8px; }
@@ -352,7 +352,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
   .take-text { font-size: 22px; }
   .panel h1 { font-size: 28px; }
   .chrome-bottom { padding: 0 12px 12px; }
-  .phase-intro .chrome-bottom, .phase-warmup .chrome-bottom, .phase-drop .chrome-bottom, .phase-placing .chrome-bottom, .phase-landed .chrome-bottom, .phase-mine .chrome-bottom { display: none; }
+  .phase-intro .chrome-bottom, .phase-warmup .chrome-bottom, .phase-drop .chrome-bottom, .phase-placing .chrome-bottom, .phase-landed .chrome-bottom, .phase-mine .chrome-bottom, .phase-journey .chrome-bottom { display: none; }
   .panel.result { max-height: 70vh; padding: 16px 16px 18px; top: auto; }
   .phase-landed .controls { visibility: visible; }
   .panel.result > * + * { margin-top: 14px; }
@@ -360,7 +360,10 @@ form { display: flex; flex-direction: column; gap: 14px; }
   .tcompare-nums b { font-size: 32px; }
   .panel.drop h2 { font-size: 20px; }
   .panel.drop textarea { font-size: 18px; }
-  .path-on .panel.result { max-height: 52vh; }
+  .phase-journey .panel.result { max-height: 60vh; gap: 0; }
+  .phase-journey .panel.result .take-text.own { font-size: 18px; }
+  .phase-journey .panel.result .row { margin-top: 14px !important; }
+  .panel.result.journey .you-said { margin-top: 12px !important; }
   .panel.warm.is-revealed { max-height: 74vh; gap: 10px; padding-top: 14px; }
   .panel.warm.is-revealed .take-text { font-size: 19px; }
   .thermo { --tube-h: 128px; --tube-w: 18px; --bulb: 30px; grid-template-columns: var(--bulb) 84px 1fr; gap: 0 12px; }
@@ -375,3 +378,33 @@ form { display: flex; flex-direction: column; gap: 14px; }
 @media (max-height: 760px) and (min-width: 761px) {
   .legend { transform: scale(0.85); transform-origin: bottom left; }
 }
+
+/* ---- split bar: how the room voted (agree runs cool, disagree runs hot) ---- */
+.split { display: grid; gap: 7px; }
+.split-bar { display: flex; height: 8px; gap: 2px; }
+.split-bar i { display: block; height: 100%; min-width: 2px; transition: width 900ms cubic-bezier(.2,.7,.2,1); opacity: .55;
+  background-image: radial-gradient(circle, currentColor 0.9px, transparent 1.1px); background-size: 3px 3px; }
+.split-bar i.a { color: #9bb6c9; }
+.split-bar i.d { color: #e2502f; }
+.split.has-side .split-bar i { opacity: .32; }
+.split.has-side .split-bar i.you { opacity: 1; background-image: none; background-color: currentColor; }
+.split-legend { display: flex; justify-content: space-between; font-size: 10px; letter-spacing: .12em; color: var(--ink-3); }
+.split-legend small { font-size: 10px; color: var(--ink-3); margin-left: 4px; }
+.split-legend .you { color: var(--ink); }
+.split-legend em { font-style: normal; color: var(--ink); }
+.reveal .split { margin-top: 2px; }
+.panel.result .split { margin-top: 16px; }
+
+/* a card opened by tapping the map comes in fast */
+.panel.result.quick .stagger.s1 { animation-delay: 120ms; }
+.panel.result.quick .stagger.s2 { animation-delay: 220ms; }
+.panel.result.quick .stagger.s3 { animation-delay: 320ms; }
+.panel.result .choice { margin-top: 16px; }
+
+/* ---- journey: my votes, stop by stop ---- */
+.panel.result.journey { animation: card-in 380ms cubic-bezier(.2,.7,.2,1); }
+.panel.result.journey .progress { margin-top: 10px; }
+.you-said { display: flex; align-items: center; gap: 8px; font-size: 10px; letter-spacing: .16em; color: var(--ink); margin-top: 16px !important; }
+.you-said i { width: 7px; height: 7px; border-radius: 50%; }
+.you-said i.agree { background: #9bb6c9; } .you-said i.disagree { background: #e2502f; }
+.tier-line.dim { color: var(--ink-3); font-size: 13px; }
