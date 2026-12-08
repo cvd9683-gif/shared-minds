@@ -269,6 +269,8 @@ form { display: flex; flex-direction: column; gap: 14px; }
 .reveal { display: flex; flex-direction: column; gap: 14px; animation: none; }
 .count-line { margin: 0; font-size: 14px; color: var(--ink-2); line-height: 1.4; }
 .count-line b { font-size: 15px; font-weight: 500; color: var(--ink); }
+.count-line strong { font-weight: 500; color: var(--ink); }
+.thermo-cap { font-size: 9.5px; letter-spacing: 0.14em; color: var(--ink-2); margin: -2px 0 4px; }
 .tier-line { margin: 0; font-size: 14px; line-height: 1.45; }
 
 /* ---------- the thermometer ---------- */

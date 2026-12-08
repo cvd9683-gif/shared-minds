@@ -86,6 +86,7 @@ function Thermometer({ value, votes = 0, broke = false, delay = 250 }) {
       ) : (
         <div className="thermo-read" role="img" aria-label={`${Math.round(Math.min(100, target))} degrees: ${broke ? TOO_CLEVER.name : tierFor(target).name}`}>
           <b className="mono">{Math.round(shown)}{offScale && <em>+</em>}<span>°</span></b>
+          <span className="thermo-cap mono">{Math.round(Math.min(100, shown))}% DISAGREE</span>
           <div className="tier-name">{tier.name}</div>
         </div>
       )}
@@ -93,13 +94,18 @@ function Thermometer({ value, votes = 0, broke = false, delay = 250 }) {
   );
 }
 
+// Where you stand: count the people on your side of the vote (your vote included), and say
+// whether that is the majority. The degrees above are the share who disagree.
 function VoteReveal({ reveal, last, onNext }) {
-  const shown = useCountUp(reveal.agreeCount, 900, 120);
+  const agreed = reveal.choice === 'agree';
+  const side = agreed ? reveal.agreeCount : reveal.total - reveal.agreeCount;
+  const shown = useCountUp(side, 900, 120);
   const few = reveal.total < VOTES_FOR_CROWD;
+  const stand = few ? null : side * 2 > reveal.total ? 'With the majority.' : side * 2 < reveal.total ? 'In the minority.' : 'Right in the middle.';
   return (
     <div className="reveal" aria-live="polite">
       <Thermometer value={reveal.standOut} votes={reveal.total} />
-      <p className="count-line stagger s1"><b className="mono">{shown}</b> of {reveal.total} agreed{reveal.choice === 'agree' ? ', including you.' : '. You didn’t.'}</p>
+      <p className="count-line stagger s1">{stand && <><strong>{stand}</strong> </>}<b className="mono">{shown}</b> of {reveal.total} {agreed ? 'agreed' : 'disagreed'}, like you.</p>
       <p className="tier-line stagger s2">{few ? `Needs more votes. This is where the map puts it for now; the reading firms up at ${VOTES_FOR_CROWD}.` : reveal.tier.vote}</p>
       <button className="btn primary wide stagger s3" onClick={onNext} autoFocus>{last ? 'Add your own' : 'Next take'}<span className="arrow">→</span></button>
     </div>
