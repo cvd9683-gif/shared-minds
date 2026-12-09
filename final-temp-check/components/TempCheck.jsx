@@ -877,6 +877,7 @@ export default function TempCheck() {
         <section className="panel drop" ref={panelRef}>
           <div className="eyebrow"><span>02 — ADD YOURS</span><span className="mono">ONE A DAY</span></div>
           <h2>Write an opinion about <button type="button" className="topic" onClick={shuffleTopic} aria-label={`Topic: ${TOPICS[topic]}. Tap for another topic`}>{TOPICS[topic]}<span aria-hidden="true">↻</span></button></h2>
+          <p className="topic-hint mono">TAP THE TOPIC FOR ANOTHER ONE</p>
           <p className="lede">The one you&rsquo;d think twice about saying out loud.</p>
           {results.length > 0 && <p className="fine mono unlock">YOUR TEMPERATURE UNLOCKS WHEN YOU ADD YOURS</p>}
           <form onSubmit={toPredict}>
