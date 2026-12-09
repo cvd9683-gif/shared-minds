@@ -167,20 +167,48 @@ function Split({ agree = 0, disagree = 0, side = null, className = '' }) {
 
 // Where you stand: count the people on your side of the vote (your vote included), and say
 // whether that is the majority. The degrees above are the share who disagree.
+// Your reading on one vote: the share of people who voted the other way from you. Agreeing with
+// what everyone thinks is room temp; standing almost alone is scorching. Your temperature for the
+// day is the average of these, so every reveal moves your score.
+const YOU_COPY = {
+  room: 'Room temp for you. Most people voted the same way.',
+  luke: 'Lukewarm for you. You had plenty of company.',
+  hot: 'Hot for you. More people went the other way.',
+  scorch: 'Scorching for you. Almost nobody voted like you.'
+};
+const heatOfVote = (side, total) => (total ? 100 - Math.round((side / total) * 100) : 0);
+// How your day's temperature ranks against the room: simulate people voting on the same six takes
+// with the splits they actually got, and count how many come out cooler than you.
+function hotterThan(rows, deg) {
+  let seed = 20261208;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const N = 4000;
+  let below = 0, ties = 0;
+  for (let k = 0; k < N; k++) {
+    let sum = 0;
+    for (const r of rows) {
+      const pa = r.total ? r.agreeCount / r.total : 0.5;
+      sum += 100 - Math.round((rnd() < pa ? pa : 1 - pa) * 100);
+    }
+    const d = Math.round(sum / rows.length);
+    if (d < deg) below++; else if (d === deg) ties++;
+  }
+  return Math.round(((below + ties / 2) / N) * 100);
+}
+
 function VoteReveal({ reveal, last, onNext }) {
   const agreed = reveal.choice === 'agree';
   const side = agreed ? reveal.agreeCount : reveal.total - reveal.agreeCount;
   const shown = useCountUp(side, 900, 120);
-  const few = reveal.total < VOTES_FOR_CROWD;
   const stand = standOf(side, reveal.total);
+  const heat = heatOfVote(side, reveal.total);
   return (
     <div className="reveal" aria-live="polite">
-      <Thermometer value={reveal.standOut} votes={reveal.total} />
+      <span className="micro reveal-label">YOUR READING ON THIS ONE</span>
+      <Thermometer value={heat} votes={99} cap={`${heat}% VOTED THE OTHER WAY`} />
       <Split className="stagger s1" agree={reveal.agreeCount} disagree={reveal.total - reveal.agreeCount} side={reveal.choice} />
       <p className="count-line stagger s1">{stand && <><strong>{stand}</strong> </>}<b className="mono">{shown}</b> of {reveal.total} {agreed ? 'agreed' : 'disagreed'}, like you.</p>
-      <p className="tier-line stagger s2">{few
-        ? (reveal.fresh ? `A new take. New takes start hot and settle as people vote; yours just counted. It gets a real reading at ${VOTES_FOR_CROWD} votes.` : `Needs more votes. This is where the map puts it for now; the reading firms up at ${VOTES_FOR_CROWD}.`)
-        : reveal.tier.vote}</p>
+      <p className="tier-line stagger s2">{YOU_COPY[tierFor(heat).key]}</p>
       <button className="btn primary wide stagger s3" onClick={onNext} autoFocus>{last ? 'See your temperature' : 'Next take'}<span className="arrow">→</span></button>
     </div>
   );
@@ -526,9 +554,10 @@ export default function TempCheck() {
     else setPhase('me');
   }, [idx, warmup.length]);
   const reading = useMemo(() => readingOf(results), [results]);
+  const rank = useMemo(() => (reading ? hotterThan(reading.rows, reading.deg) : null), [reading]);
   useEffect(() => {
     if (phase !== 'me' || !reading) return;
-    const rec = { day: localDay(), deg: reading.deg, minority: reading.minority, n: reading.n };
+    const rec = { day: localDay(), deg: reading.deg, minority: reading.minority, n: reading.n, rank: hotterThan(reading.rows, reading.deg) };
     try { localStorage.setItem(ME_KEY, JSON.stringify(rec)); } catch {}
     setMe(rec);
   }, [phase, reading]);
@@ -697,7 +726,7 @@ export default function TempCheck() {
           {loadError && <p className="error">Could not load the map ({loadError}). <button className="link" onClick={load}>Retry</button></p>}
           {playedToday ? (
             <>
-              {meToday && <p className="me-line mono">TODAY YOU RAN <b className={`tier-${tierFor(meToday.deg).key}`}>{tierFor(meToday.deg).short} · {meToday.deg}°</b> · MINORITY {meToday.minority} OF {meToday.n}</p>}
+              {meToday && <p className="me-line mono">TODAY YOU RAN <b className={`tier-${tierFor(meToday.deg).key}`}>{tierFor(meToday.deg).short} · {meToday.deg}°</b>{meToday.rank != null ? ` · HOTTER THAN ${meToday.rank}% OF THE ROOM` : ` · MINORITY ${meToday.minority} OF ${meToday.n}`}</p>}
               <button className="btn primary wide" onClick={explore}>Explore the map<span className="arrow">→</span></button>
               <p className="fine mono">TODAY&rsquo;S TEMP CHECK IS DONE · NEXT ONE IN {fmtWait(nextLocalMidnight()).toUpperCase()}</p>
             </>
@@ -714,7 +743,7 @@ export default function TempCheck() {
         <section className="panel mine" ref={panelRef}>
           <div className="eyebrow"><span>MY TAKES</span><span className="mono">{mine.takes.length} ON THE MAP</span></div>
           <h2>{Object.keys(newBy).length ? 'People have been voting.' : 'Your takes, live.'}</h2>
-          {meToday && <p className="me-line mono">TODAY YOU RAN <b className={`tier-${tierFor(meToday.deg).key}`}>{tierFor(meToday.deg).short} · {meToday.deg}°</b> · MINORITY {meToday.minority} OF {meToday.n}</p>}
+          {meToday && <p className="me-line mono">TODAY YOU RAN <b className={`tier-${tierFor(meToday.deg).key}`}>{tierFor(meToday.deg).short} · {meToday.deg}°</b>{meToday.rank != null ? ` · HOTTER THAN ${meToday.rank}% OF THE ROOM` : ` · MINORITY ${meToday.minority} OF ${meToday.n}`}</p>}
           <ol className="mine-list">
             {mine.takes.map((t) => {
               const tier = tierFor(standOut(t), { own: true, votes: t.votes ?? votesOf(t) });
@@ -745,7 +774,7 @@ export default function TempCheck() {
 
       {phase === 'warmup' && current && (
         <section key={current.id} className={`panel warm ${reveal ? 'is-revealed' : 'is-blind'}`} ref={panelRef}>
-          <div className="eyebrow"><span>01 — VOTE</span><span className="mono">{idx + 1} / {warmup.length}</span></div>
+          <div className="eyebrow"><span>01 — VOTE</span><span className="mono">{reading ? <b className={`score tier-${tierFor(reading.deg).key}`}>YOU {reading.deg}°</b> : null}{idx + 1} / {warmup.length}</span></div>
           <div className="progress">{warmup.map((w, i) => <i key={w.id} className={i < idx ? 'done' : i === idx ? 'now' : ''} />)}</div>
           {current.source && current.source !== 'seed' && (
             <div className="tag-row"><span className="tag">{current.source === 'visitor' && Date.now() - (current.createdAt || 0) < 6 * 3.6e6 ? 'LIVE SUBMISSION' : 'VISITOR TAKE'}</span><span className="mono dimtext">ANONYMOUS</span></div>
@@ -867,6 +896,7 @@ export default function TempCheck() {
             ))}
             <p className="micro">HOW MANY VOTED LIKE YOU, VOTE BY VOTE</p>
           </div>
+          <p className="rank stagger s1"><b className={`tier-${tierFor(reading.deg).key}`}>Hotter than {rank}%</b> of the room on these {reading.n} takes.</p>
           <p className="count-line stagger s2"><strong>In the minority {reading.minority} of {reading.n} times.</strong> {ME_COPY[tierFor(reading.deg).key]}</p>
           <div className="loneliest stagger s2">
             <span className="micro">YOUR LONELIEST VOTE</span>
