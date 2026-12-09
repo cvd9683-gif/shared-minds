@@ -4,3 +4,4 @@ local-data/
 .env*
 !.env.example
 .vercel
+blog/*.zip
