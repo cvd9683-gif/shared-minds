@@ -424,7 +424,7 @@ form { display: flex; flex-direction: column; gap: 14px; }
   .me-title { font-size: 22px !important; }
   .panel.result.me .thermo { transform: scale(.82); transform-origin: left top; margin-bottom: -40px; }
   .me-rows { gap: 2px; margin-top: 10px; }
-  .me-row { grid-template-columns: minmax(0, 1fr) 30px !important; padding: 6px 0 !important; }
+  .me-row { grid-template-columns: 12px minmax(0, 1fr) 30px !important; padding: 6px 0 !important; }
   .me-row .me-bar { display: none; }
   .me-text { font-size: 13px !important; }
   .lonely-take { font-size: 15px; }
@@ -446,10 +446,18 @@ form { display: flex; flex-direction: column; gap: 14px; }
 .rank b { font-weight: 500; color: var(--tc, var(--ink)); font-size: 18px; }
 
 /* travel from the temperature card */
-.me-row { all: unset; box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1fr) 96px 30px; align-items: center; column-gap: 10px; font-size: 10px; color: var(--ink-3); cursor: pointer; padding: 3px 6px; margin: 0 -6px; border-left: 1px solid transparent; transition: background 160ms, border-color 160ms; }
+.me-row { all: unset; box-sizing: border-box; display: grid; grid-template-columns: 12px minmax(0, 1fr) 96px 30px; align-items: center; column-gap: 10px; font-size: 10px; color: var(--ink-3); cursor: pointer; padding: 3px 6px; margin: 0 -6px; border-left: 1px solid transparent; transition: background 160ms, border-color 160ms; }
 .me-row:hover { background: rgba(244,244,241,0.05); }
 .me-row:focus-visible { outline: 1px solid var(--ink-2); }
 .me-row.sel { background: rgba(244,244,241,0.08); border-left-color: var(--ink); }
 .me-row.sel .me-text, .me-row:hover .me-text { color: var(--ink); }
 .me-hint .link-btn { all: unset; cursor: pointer; color: var(--ink); letter-spacing: inherit; }
 .me-hint .link-btn:hover { text-decoration: underline; }
+
+/* how you voted, on the results card */
+.me-vote { font-size: 10px; line-height: 1; color: var(--ink-3); text-align: center; }
+.me-vote.disagree { color: var(--ink-2); }
+.me-actions { margin-top: 18px; grid-template-columns: 1fr 2fr; }
+.panel.drop .unlock { margin: -4px 0 12px; color: #e2502f; text-align: left; }
+.panel .cycle { margin: 10px 0 0; line-height: 1.6; text-align: left; }
+@media (max-width: 760px) { .me-actions { margin-top: 14px; } }

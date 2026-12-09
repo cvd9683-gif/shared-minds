@@ -60,6 +60,26 @@ const ME_COPY = {
   scorch: 'Almost nobody votes the way you do.'
 };
 const readMe = () => { try { return JSON.parse(localStorage.getItem(ME_KEY) || 'null'); } catch { return null; } };
+// today's six votes, kept so the results card can be reopened all day
+const DAY_KEY = 'tc-day';
+const readDay = () => { try { const d = JSON.parse(localStorage.getItem(DAY_KEY) || 'null'); return d && d.day === localDay() && Array.isArray(d.rows) ? d : null; } catch { return null; } };
+// the text you send a friend: your reading, then each take with how you voted
+const TIER_EMOJI = { room: '\u{1F7EA}', luke: '\u{1F7E6}', hot: '\u{1F7E8}', scorch: '\u{1F7E5}' };
+const clip = (t, n = 56) => (t.length > n ? `${t.slice(0, n - 1).trimEnd()}\u2026` : t);
+function shareText({ reading, rank, dayNo, url }) {
+  const tier = tierFor(reading.deg);
+  const lines = reading.rows.map((r) => `${TIER_EMOJI[tierFor(100 - r.pct).key] || '\u2B1C'} ${r.choice === 'agree' ? 'Agreed' : 'Disagreed'}: ${clip(r.text)}`);
+  return [
+    `Temp Check${dayNo ? ` #${dayNo}` : ''} \u{1F321}\uFE0F`,
+    `I run ${tier.name} \u00B7 ${reading.deg}\u00B0`,
+    rank != null ? `Hotter than ${rank}% of the room` : null,
+    '',
+    ...lines,
+    '',
+    'What did you think?',
+    url
+  ].filter((l) => l !== null).join('\n');
+}
 const tzParam = () => `tz=${new Date().getTimezoneOffset()}`;
 const readChoices = () => { try { return JSON.parse(localStorage.getItem('tc-choice') || '{}') || {}; } catch { return {}; } };
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -196,7 +216,7 @@ function hotterThan(rows, deg) {
   return Math.round(((below + ties / 2) / N) * 100);
 }
 
-function VoteReveal({ reveal, last, onNext }) {
+function VoteReveal({ reveal, last, lastLabel, onNext }) {
   const agreed = reveal.choice === 'agree';
   const side = agreed ? reveal.agreeCount : reveal.total - reveal.agreeCount;
   const shown = useCountUp(side, 900, 120);
@@ -209,7 +229,7 @@ function VoteReveal({ reveal, last, onNext }) {
       <Split className="stagger s1" agree={reveal.agreeCount} disagree={reveal.total - reveal.agreeCount} side={reveal.choice} />
       <p className="count-line stagger s1">{stand && <><strong>{stand}</strong> </>}<b className="mono">{shown}</b> of {reveal.total} {agreed ? 'agreed' : 'disagreed'}, like you.</p>
       <p className="tier-line stagger s2">{YOU_COPY[tierFor(heat).key]}</p>
-      <button className="btn primary wide stagger s3" onClick={onNext} autoFocus>{last ? 'See your temperature' : 'Next take'}<span className="arrow">→</span></button>
+      <button className="btn primary wide stagger s3" onClick={onNext} autoFocus>{last ? lastLabel : 'Next take'}<span className="arrow">→</span></button>
     </div>
   );
 }
@@ -261,8 +281,11 @@ export default function TempCheck() {
   const today = localDay();
   const playedToday = !demo && played === today;
   const runToday = Boolean(run && localDay(run.createdAt) === today);
+  const ownToday = runToday ? run.take : null;
   const canAdd = demo || ((mine ? mine.canAdd : true) && !runToday); // one take a day
   const myTakeId = run?.take.id || mine?.takes[0]?.id || null;
+  const needsTake = canAdd && !runToday; // today's take not added yet: your temperature waits for it
+  const dayNo = warmup[0]?.dayNo || data?.warmup?.[0]?.dayNo || null;
 
   // My Takes for this browser, plus how many votes arrived since the last look
   const loadMine = useCallback(async () => {
@@ -289,7 +312,7 @@ export default function TempCheck() {
     setTopic(TOPIC_KEYS[Math.floor(Math.random() * TOPIC_KEYS.length)]);
     const reset = q.get('reset') === '1';
     if (reset) {
-      try { for (const k of [RUN_KEY, 'tc-mine', 'tc-voted', 'tc-seen', 'tc-choice', ME_KEY]) localStorage.removeItem(k); } catch {}
+      try { for (const k of [RUN_KEY, 'tc-mine', 'tc-voted', 'tc-seen', 'tc-choice', ME_KEY, DAY_KEY]) localStorage.removeItem(k); } catch {}
       q.delete('reset');
       const qs = q.toString();
       window.history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : ''));
@@ -300,11 +323,13 @@ export default function TempCheck() {
     let isDemo = false; try { isDemo = localStorage.getItem('tc-demo') === '1'; } catch {}
     setDemo(isDemo);
     // every demo visit starts from a clean slate
-    if (isDemo) for (const k of [RUN_KEY, 'tc-voted', 'tc-choice', ME_KEY]) { try { localStorage.removeItem(k); } catch {} }
+    if (isDemo) for (const k of [RUN_KEY, 'tc-voted', 'tc-choice', ME_KEY, DAY_KEY]) { try { localStorage.removeItem(k); } catch {} }
     const r = readRun();
     setRun(r);
     setChoices(readChoices());
     setMe(readMe());
+    const d = isDemo ? null : readDay();
+    if (d) { setResults(d.rows); setVotes(Object.fromEntries(d.rows.map((x) => [x.id, x.choice]))); }
     if (reset) clearPlayed();
     setPlayed(readPlayed());
     const t = q.get('take');
@@ -440,7 +465,7 @@ export default function TempCheck() {
     const sx = mobile ? m.w * 0.5 : Math.max(m.w * 0.64, 560);
     const at = (w) => m.byId?.get(w.id) || w;
     // the line your votes draw: agree pulls you toward a take, disagree pushes you away
-    const trail = (upto) => computePath(warmup.slice(0, upto).map(at), votes, null);
+    const trail = (upto, own = null) => computePath(warmup.slice(0, upto).map(at), votes, own);
     if (phase === 'warmup' && current) {
       if (!revealed) {
         // blind: nothing gives the next take away. The camera eases back from where you just were.
@@ -458,7 +483,7 @@ export default function TempCheck() {
     } else if (phase === 'me') {
       // the whole day's line, framed beside your reading
       m.setFocus(null);
-      const steps = trail(warmup.length);
+      const steps = trail(warmup.length, ownToday ? at(ownToday) : null);
       m.setPath(steps); m.showFullPath();
       fitRoute();
     } else if (phase === 'intro') {
@@ -492,7 +517,7 @@ export default function TempCheck() {
   useEffect(() => {
     const m = mapRef.current;
     if (!m) return;
-    if (!landingOn) { m.setLanding(null); m.setPath(null); m.setOwn(null); return; }
+    if (!landingOn) { m.setLanding(null); m.setOwn(null); if (phase !== 'me') m.setPath(null); return; }
     const t = m.byId?.get(focusTake.id) || focusTake;
     const mobile = isMobile();
     m.setPath(null); m.setOwn(null);
@@ -551,9 +576,14 @@ export default function TempCheck() {
   const next = useCallback(() => {
     setReveal(null);
     if (idx < warmup.length - 1) setIdx((i) => i + 1);
+    else if (needsTake) { setDropStep('write'); setPhase('drop'); }
     else setPhase('me');
-  }, [idx, warmup.length]);
+  }, [idx, warmup.length, needsTake]);
   const reading = useMemo(() => readingOf(results), [results]);
+  useEffect(() => {
+    if (!results.length) return;
+    try { localStorage.setItem(DAY_KEY, JSON.stringify({ day: localDay(), dayNo, rows: results })); } catch {}
+  }, [results, dayNo]);
   const rank = useMemo(() => (reading ? hotterThan(reading.rows, reading.deg) : null), [reading]);
   useEffect(() => {
     if (phase !== 'me' || !reading) return;
@@ -567,8 +597,9 @@ export default function TempCheck() {
   const fitRoute = () => {
     const m = mapRef.current; if (!m) return;
     const at = (w) => m.byId?.get(w.id) || w;
-    const steps = computePath(warmup.map(at), votes, null);
-    m.fitPoints([...steps, ...warmup.map(at)], isMobile() ? { x0: 0.08, x1: 0.92, y0: 0.08, y1: 0.3 } : { x0: 0.42, x1: 0.94, y0: 0.14, y1: 0.86 }, 2.4, 1600);
+    const own = ownToday ? at(ownToday) : null;
+    const steps = computePath(warmup.map(at), votes, own);
+    m.fitPoints([...steps, ...warmup.map(at), ...(own ? [own] : [])], isMobile() ? { x0: 0.08, x1: 0.92, y0: 0.08, y1: 0.3 } : { x0: 0.42, x1: 0.94, y0: 0.14, y1: 0.86 }, 2.4, 1600);
   };
   const goToVote = (id, el) => {
     const m = mapRef.current; if (!m) return;
@@ -586,8 +617,30 @@ export default function TempCheck() {
   };
   const showRoute = () => { setMeSel(null); mapRef.current?.setFocus(null); fitRoute(); };
   const afterMe = () => {
-    if (canAdd) { setDropStep('write'); setPhase('drop'); }
+    if (needsTake) { setDropStep('write'); setPhase('drop'); }
+    else if (myTakeId) { setStatus(null); setFocusId(myTakeId); setShowCard(true); setPhase('landed'); try { window.history.replaceState(null, '', `${window.location.pathname}?take=${myTakeId}`); } catch {} }
     else { loadMine(); setPhase('mine'); }
+  };
+  // reopen today's results (the six votes) any time today
+  const hasResults = results.length > 0 && results.length >= (warmup.length || 1);
+  const openResults = () => {
+    if (needsTake) { setDropStep('write'); setPhase('drop'); return; }
+    setFresh(false); setPhase('me');
+  };
+  const [shared, setShared] = useState(false);
+  const shareResults = async () => {
+    if (!reading) return;
+    const text = shareText({ reading, rank, dayNo, url: origin.replace(/^https?:\/\//, '') });
+    try {
+      if (navigator.share && isMobile()) { await navigator.share({ text }); return; }
+      await navigator.clipboard.writeText(text);
+    } catch (e) {
+      if (e?.name === 'AbortError') return;
+      const ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); } catch {}
+      ta.remove();
+    }
+    setShared(true); setTimeout(() => setShared(false), 1800);
   };
   const meToday = me && me.day === localDay() ? me : null;
 
@@ -610,7 +663,7 @@ export default function TempCheck() {
       const pred = null; // no prediction step: everyone wants it hot
       const r = await fetch('/api/place', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, prediction: pred, topic, tz: new Date().getTimezoneOffset(), demo }) });
       const json = await r.json();
-      if (r.status === 429) { await loadMine(); setPhase('mine'); return; }
+      if (r.status === 429) { await loadMine(); setPhase(results.length ? 'me' : 'mine'); return; }
       if (!r.ok) { setPlaceError(json.message || 'Could not place that take.'); setDropStep('write'); setPhase('drop'); return; }
       const wait = Math.max(0, 1800 - (performance.now() - started));
       await new Promise((res) => setTimeout(res, wait));
@@ -627,7 +680,7 @@ export default function TempCheck() {
       setStatus({ take: { ...json.take, prediction: pred }, neighbors: json.neighbors.slice(0, 3) });
       setFocusId(json.take.id);
       setFresh(true); setShowCard(true);
-      setPhase('landed');
+      setPhase(results.length ? 'me' : 'landed');
       try { const q = new URLSearchParams(window.location.search); q.set('take', json.take.id); window.history.replaceState(null, '', `${window.location.pathname}?${q}`); } catch {}
     } catch {
       setPlaceError('Network hiccup. Try again.');
@@ -660,7 +713,7 @@ export default function TempCheck() {
   };
   // demo: wipe this browser's run and go back to the start, same as a first visit
   const restartDemo = () => {
-    for (const k of [RUN_KEY, 'tc-voted', 'tc-choice', ME_KEY, 'tc-seen']) { try { localStorage.removeItem(k); } catch {} }
+    for (const k of [RUN_KEY, 'tc-voted', 'tc-choice', ME_KEY, DAY_KEY, 'tc-seen']) { try { localStorage.removeItem(k); } catch {} }
     const m = mapRef.current; if (m) { m.setPath(null); m.setLanding(null); m.setFocus(null); }
     setRun(null); setChoices({}); setVotes({}); setResults([]); setReveal(null); setWarmSeq(null); setIdx(0);
     setStatus(null); setFocusId(null); setFresh(false); setShowCard(true); setDraft(''); setDropStep('write');
@@ -682,7 +735,7 @@ export default function TempCheck() {
     setCopied(true); setTimeout(() => setCopied(false), 1600);
   };
 
-  const stepNo = phase === 'intro' || phase === 'boot' || phase === 'mine' ? 0 : phase === 'warmup' || phase === 'me' ? 1 : phase === 'drop' || phase === 'placing' ? 2 : 3;
+  const stepNo = phase === 'intro' || phase === 'boot' || phase === 'mine' ? 0 : phase === 'warmup' ? 1 : phase === 'drop' || phase === 'placing' ? 2 : 3;
   const takeCount = allTakes.length;
   const live = focusTake && status?.take?.id === focusId;
   const nVotes = live ? votesOf(focusTake) : null;
@@ -739,7 +792,7 @@ export default function TempCheck() {
 
       {phase === 'intro' && (
         <section className="panel intro" ref={panelRef}>
-          <div className="eyebrow"><span>TEMP CHECK</span><span className="mono">{takeCount ? `${takeCount} TAKES` : 'LOADING'}</span></div>
+          <div className="eyebrow"><span>TEMP CHECK{dayNo ? ` #${dayNo}` : ''}</span><span className="mono">{takeCount ? `${takeCount} TAKES` : 'LOADING'}</span></div>
           <h1>How hot is your take?</h1>
           <p className="lede">Every point on this map is an anonymous opinion, grouped by topic. Takes most people already share run room temperature. Takes almost nobody shares run scorching.</p>
           <ul className="howto mono">
@@ -751,7 +804,8 @@ export default function TempCheck() {
           {playedToday ? (
             <>
               {meToday && <p className="me-line mono">TODAY YOU RAN <b className={`tier-${tierFor(meToday.deg).key}`}>{tierFor(meToday.deg).short} · {meToday.deg}°</b>{meToday.rank != null ? ` · HOTTER THAN ${meToday.rank}% OF THE ROOM` : ` · MINORITY ${meToday.minority} OF ${meToday.n}`}</p>}
-              <button className="btn primary wide" onClick={explore}>Explore the map<span className="arrow">→</span></button>
+              {hasResults && <button className="btn primary wide" onClick={openResults}>{needsTake ? 'Add your take to see your temperature' : 'Today\u2019s results'}<span className="arrow">→</span></button>}
+              <button className={`btn wide${hasResults ? '' : ' primary'}`} onClick={explore}>Explore the map{!hasResults && <span className="arrow">→</span>}</button>
               <p className="fine mono">TODAY&rsquo;S TEMP CHECK IS DONE · NEXT ONE IN {fmtWait(nextLocalMidnight()).toUpperCase()}</p>
             </>
           ) : (
@@ -788,10 +842,11 @@ export default function TempCheck() {
           <div className="mine-actions">
             {!playedToday && mine.canAdd && !runToday
               ? <button className="btn primary wide" onClick={begin} disabled={!data || starting}>Take today&rsquo;s temp check<span className="arrow">→</span></button>
+              : hasResults ? <button className="btn primary wide" onClick={openResults}>{needsTake ? 'Add your take to see your temperature' : 'Today\u2019s results'}<span className="arrow">→</span></button>
               : <button className="btn primary wide" onClick={explore}>Explore the map<span className="arrow">→</span></button>}
             {!playedToday && mine.canAdd && !runToday
               ? <button className="btn wide" onClick={explore}>Explore the map</button>
-              : <p className="fine mono">ONE A DAY · NEXT ONE IN {fmtWait(mine.nextAt || nextLocalMidnight()).toUpperCase()}</p>}
+              : <>{hasResults && <button className="btn wide" onClick={explore}>Explore the map</button>}<p className="fine mono">ONE A DAY · NEXT ONE IN {fmtWait(mine.nextAt || nextLocalMidnight()).toUpperCase()}</p></>}
           </div>
         </section>
       )}
@@ -801,7 +856,7 @@ export default function TempCheck() {
           <div className="eyebrow"><span>01 — VOTE</span><span className="mono">{reading ? <b className={`score tier-${tierFor(reading.deg).key}`}>YOU {reading.deg}°</b> : null}{idx + 1} / {warmup.length}</span></div>
           <div className="progress">{warmup.map((w, i) => <i key={w.id} className={i < idx ? 'done' : i === idx ? 'now' : ''} />)}</div>
           {current.source && current.source !== 'seed' && (
-            <div className="tag-row"><span className="tag">{current.source === 'visitor' && Date.now() - (current.createdAt || 0) < 6 * 3.6e6 ? 'LIVE SUBMISSION' : 'VISITOR TAKE'}</span><span className="mono dimtext">ANONYMOUS</span></div>
+            <div className="tag-row"><span className="tag">{current.source === 'player' ? 'FROM A PLAYER' : 'VISITOR TAKE'}</span><span className="mono dimtext">ANONYMOUS</span></div>
           )}
           <blockquote className="take-text">{current.text}</blockquote>
 
@@ -814,7 +869,7 @@ export default function TempCheck() {
               <p className="blind-note mono">THEN TAKE ITS TEMPERATURE</p>
             </>
           ) : (
-            <VoteReveal reveal={reveal} last={idx >= warmup.length - 1} onNext={next} />
+            <VoteReveal reveal={reveal} last={idx >= warmup.length - 1} lastLabel={needsTake ? 'Add yours to see your temperature' : 'See your temperature'} onNext={next} />
           )}
         </section>
       )}
@@ -824,6 +879,7 @@ export default function TempCheck() {
           <div className="eyebrow"><span>02 — ADD YOURS</span><span className="mono">ONE A DAY</span></div>
           <h2>Write an opinion about <button type="button" className="topic" onClick={shuffleTopic} aria-label={`Topic: ${TOPICS[topic]}. Tap for another topic`}>{TOPICS[topic]}<span aria-hidden="true">↻</span></button></h2>
           <p className="lede">The one you&rsquo;d think twice about saying out loud.</p>
+          {results.length > 0 && <p className="fine mono unlock">YOUR TEMPERATURE UNLOCKS WHEN YOU ADD YOURS</p>}
           <form onSubmit={toPredict}>
             <textarea value={draft} maxLength={MAX_LEN} rows={3} autoFocus
               placeholder={PROMPT_EXAMPLES[topic]} onChange={(e) => { setDraft(e.target.value); setPlaceError(null); }}
@@ -879,6 +935,9 @@ export default function TempCheck() {
                       ? (nVotes ? `${plural(nVotes, 'vote')} · ${focusTake.agreeCount} agreed` : 'No votes yet')
                       : statusError ? 'Live count unavailable' : '…'}</b>
                   </div>
+                  <p className="fine mono cycle stagger s3">{fVotes >= VOTES_FOR_CROWD
+                    ? 'IT CAN NOW BE PICKED FOR AN UPCOMING TEMP CHECK, SAME FOR EVERYONE THAT DAY'
+                    : `AT ${VOTES_FOR_CROWD} VOTES IT CAN BE PICKED FOR AN UPCOMING TEMP CHECK · ${Math.max(0, VOTES_FOR_CROWD - fVotes)} TO GO`}</p>
                   <div className="checkback stagger s3">
                     <span className="micro">CHECK BACK LATER · ANONYMOUS LINK</span>
                     <div className="checkback-row">
@@ -906,13 +965,14 @@ export default function TempCheck() {
       )}
 
       {phase === 'me' && reading && (
-        <section className="panel result me" ref={panelRef}>
-          <div className="eyebrow"><span>YOUR TEMPERATURE · TODAY</span><span className="mono">{reading.n} VOTES</span></div>
+        <section className={`panel result me${fresh ? "" : " quick"}`} ref={panelRef}>
+          <div className="eyebrow"><span>YOUR TEMPERATURE{dayNo ? ` · #${dayNo}` : ' · TODAY'}</span><span className="mono">{reading.n} VOTES</span></div>
           <h2 className="me-title">{`You run ${tierFor(reading.deg).name.toLowerCase()}.`}</h2>
           <Thermometer value={reading.deg} votes={99} delay={400} cap={`AVG. ${reading.deg}% VOTED THE OTHER WAY`} />
           <div className="me-rows stagger s1" aria-label="Your six votes">
             {reading.rows.map((r) => (
               <button key={r.id} className={`me-row${meSel === r.id ? ' sel' : ''}`} title={r.text} aria-pressed={meSel === r.id} onClick={(e) => goToVote(r.id, e.currentTarget)}>
+                <span className={`me-vote ${r.choice}`} aria-label={r.choice === 'agree' ? 'You agreed' : 'You disagreed'}>{r.choice === 'agree' ? '\u2713' : '\u2715'}</span>
                 <span className="me-text">{r.text}</span>
                 <span className="me-bar"><i className={r.side * 2 < r.total ? 'alone' : ''} style={{ width: `${r.pct}%` }} /></span>
                 <span className="mono">{r.pct}%</span>
@@ -920,7 +980,7 @@ export default function TempCheck() {
             ))}
             <p className="micro me-hint">{meSel
               ? <button className="link-btn" onClick={showRoute}>← SHOW WHOLE ROUTE</button>
-              : 'HOW MANY VOTED LIKE YOU · TAP ONE TO TRAVEL THERE'}</p>
+              : '\u2713 AGREED \u00B7 \u2715 DISAGREED \u00B7 % WHO VOTED LIKE YOU \u00B7 TAP TO TRAVEL'}</p>
           </div>
           <p className="rank stagger s1"><b className={`tier-${tierFor(reading.deg).key}`}>Hotter than {rank}%</b> of the room on these {reading.n} takes.</p>
           <p className="count-line stagger s2"><strong>In the minority {reading.minority} of {reading.n} times.</strong> {ME_COPY[tierFor(reading.deg).key]}</p>
@@ -929,14 +989,18 @@ export default function TempCheck() {
             <button className={`lonely-take${meSel === reading.loneliest.id ? ' sel' : ''}`} onClick={(e) => goToVote(reading.loneliest.id, e.currentTarget)}>{reading.loneliest.text}<span aria-hidden="true"> ↗</span></button>
             <span className="mono">ONLY {reading.loneliest.pct}% {reading.loneliest.choice === 'agree' ? 'AGREED' : 'DISAGREED'} LIKE YOU</span>
           </div>
-          <button className="btn primary wide stagger s3" onClick={afterMe}>{canAdd ? 'Now add your own take' : 'See my takes'}<span className="arrow">→</span></button>
+          <div className="row stagger s3 me-actions">
+            <button className="btn" onClick={shareResults}>{shared ? 'Copied' : 'Share'}</button>
+            <button className="btn primary" onClick={afterMe}>{needsTake ? 'Add your take' : fresh && ownToday ? 'Where yours landed' : 'Your take'}<span className="arrow">→</span></button>
+          </div>
         </section>
       )}
 
       {(phase === 'explore' || (phase === 'landed' && !showCard)) && (
         <nav className="dock">
           {myTakeId ? <button className="btn small" onClick={() => openTake(myTakeId)}>Your take</button> : focusTake && <button className="btn small" onClick={openCard}>This take</button>}
-          {!myTakeId && <button className="btn small" onClick={startFresh}>Take the temp check</button>}
+          {hasResults && !needsTake && <button className="btn small" onClick={openResults}>Today&rsquo;s results</button>}
+          {!myTakeId && !hasResults && <button className="btn small" onClick={startFresh}>Take the temp check</button>}
         </nav>
       )}
 
