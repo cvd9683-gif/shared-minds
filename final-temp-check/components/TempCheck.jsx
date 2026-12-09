@@ -460,7 +460,7 @@ export default function TempCheck() {
       m.setFocus(null);
       const steps = trail(warmup.length);
       m.setPath(steps); m.showFullPath();
-      m.fitPoints([...steps, ...warmup.map(at)], mobile ? { x0: 0.08, x1: 0.92, y0: 0.08, y1: 0.3 } : { x0: 0.42, x1: 0.94, y0: 0.14, y1: 0.86 }, 2.4, 1600);
+      fitRoute();
     } else if (phase === 'intro') {
       m.setFocus(null);
       m.flyTo(0, 0, 1.02, { screenX: mobile ? m.w * 0.5 : m.w * 0.6, duration: 1600 });
@@ -561,6 +561,30 @@ export default function TempCheck() {
     try { localStorage.setItem(ME_KEY, JSON.stringify(rec)); } catch {}
     setMe(rec);
   }, [phase, reading]);
+  // the "your temperature" card: tap a vote to travel to it on the map, tap again for the whole route
+  const [meSel, setMeSel] = useState(null);
+  useEffect(() => { if (phase !== 'me') setMeSel(null); }, [phase]);
+  const fitRoute = () => {
+    const m = mapRef.current; if (!m) return;
+    const at = (w) => m.byId?.get(w.id) || w;
+    const steps = computePath(warmup.map(at), votes, null);
+    m.fitPoints([...steps, ...warmup.map(at)], isMobile() ? { x0: 0.08, x1: 0.92, y0: 0.08, y1: 0.3 } : { x0: 0.42, x1: 0.94, y0: 0.14, y1: 0.86 }, 2.4, 1600);
+  };
+  const goToVote = (id, el) => {
+    const m = mapRef.current; if (!m) return;
+    if (meSel === id) { setMeSel(null); m.setFocus(null); fitRoute(); return; }
+    const w = warmup.find((x) => x.id === id);
+    const t = m.byId?.get(id) || w;
+    if (!t) return;
+    setMeSel(id);
+    const mobile = isMobile();
+    m.setFocus(null);
+    m.travelTo(t.x, t.y, mobile ? 2.6 : 3.2, { screenX: mobile ? m.w * 0.5 : Math.min(m.w * 0.36, m.w - 420 - 260), screenY: mobile ? m.h * 0.2 : m.h * 0.5, duration: 1700, lift: 1.6 });
+    const cr = canvasRef.current.getBoundingClientRect(), r = el.getBoundingClientRect();
+    const leader = mobile ? { x: cr.width / 2, y: panelRef.current.getBoundingClientRect().top - cr.top } : { x: r.left - cr.left, y: r.top + r.height / 2 - cr.top };
+    setTimeout(() => m.setFocus(t, leader), 600);
+  };
+  const showRoute = () => { setMeSel(null); mapRef.current?.setFocus(null); fitRoute(); };
   const afterMe = () => {
     if (canAdd) { setDropStep('write'); setPhase('drop'); }
     else { loadMine(); setPhase('mine'); }
@@ -888,19 +912,21 @@ export default function TempCheck() {
           <Thermometer value={reading.deg} votes={99} delay={400} cap={`AVG. ${reading.deg}% VOTED THE OTHER WAY`} />
           <div className="me-rows stagger s1" aria-label="Your six votes">
             {reading.rows.map((r) => (
-              <div key={r.id} className="me-row" title={r.text}>
+              <button key={r.id} className={`me-row${meSel === r.id ? ' sel' : ''}`} title={r.text} aria-pressed={meSel === r.id} onClick={(e) => goToVote(r.id, e.currentTarget)}>
                 <span className="me-text">{r.text}</span>
                 <span className="me-bar"><i className={r.side * 2 < r.total ? 'alone' : ''} style={{ width: `${r.pct}%` }} /></span>
                 <span className="mono">{r.pct}%</span>
-              </div>
+              </button>
             ))}
-            <p className="micro">HOW MANY VOTED LIKE YOU, VOTE BY VOTE</p>
+            <p className="micro me-hint">{meSel
+              ? <button className="link-btn" onClick={showRoute}>← SHOW WHOLE ROUTE</button>
+              : 'HOW MANY VOTED LIKE YOU · TAP ONE TO TRAVEL THERE'}</p>
           </div>
           <p className="rank stagger s1"><b className={`tier-${tierFor(reading.deg).key}`}>Hotter than {rank}%</b> of the room on these {reading.n} takes.</p>
           <p className="count-line stagger s2"><strong>In the minority {reading.minority} of {reading.n} times.</strong> {ME_COPY[tierFor(reading.deg).key]}</p>
           <div className="loneliest stagger s2">
             <span className="micro">YOUR LONELIEST VOTE</span>
-            <blockquote>{reading.loneliest.text}</blockquote>
+            <button className={`lonely-take${meSel === reading.loneliest.id ? ' sel' : ''}`} onClick={(e) => goToVote(reading.loneliest.id, e.currentTarget)}>{reading.loneliest.text}<span aria-hidden="true"> ↗</span></button>
             <span className="mono">ONLY {reading.loneliest.pct}% {reading.loneliest.choice === 'agree' ? 'AGREED' : 'DISAGREED'} LIKE YOU</span>
           </div>
           <button className="btn primary wide stagger s3" onClick={afterMe}>{canAdd ? 'Now add your own take' : 'See my takes'}<span className="arrow">→</span></button>

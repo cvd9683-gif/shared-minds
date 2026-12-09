@@ -410,7 +410,10 @@ form { display: flex; flex-direction: column; gap: 14px; }
 .me-rows .micro { font-size: 9px; color: var(--ink-3); margin: 2px 0 0; }
 .loneliest { display: grid; gap: 6px; padding: 12px 0 0; border-top: 1px solid var(--line); }
 .loneliest .micro { font-size: 9px; color: var(--ink-3); }
-.loneliest blockquote { margin: 0; font-size: 16px; line-height: 1.3; color: var(--ink); }
+.lonely-take { all: unset; cursor: pointer; font-size: 16px; line-height: 1.3; color: var(--ink); }
+.lonely-take span { color: var(--ink-3); font-size: 13px; }
+.lonely-take:hover, .lonely-take.sel { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--ink-3); }
+.lonely-take:focus-visible { outline: 1px solid var(--ink-2); outline-offset: 3px; }
 .loneliest .mono { font-size: 10px; letter-spacing: .12em; color: #e2502f; }
 .panel.result.me .btn.wide { margin-top: 18px; }
 .me-line { font-size: 10px; letter-spacing: .12em; color: var(--ink-2); margin: 0; }
@@ -420,8 +423,11 @@ form { display: flex; flex-direction: column; gap: 14px; }
   .panel.result.me { max-height: 70vh; gap: 0; }
   .me-title { font-size: 22px !important; }
   .panel.result.me .thermo { transform: scale(.82); transform-origin: left top; margin-bottom: -40px; }
-  .me-rows { display: none; }
-  .loneliest blockquote { font-size: 15px; }
+  .me-rows { gap: 2px; margin-top: 10px; }
+  .me-row { grid-template-columns: minmax(0, 1fr) 30px !important; padding: 6px 0 !important; }
+  .me-row .me-bar { display: none; }
+  .me-text { font-size: 13px !important; }
+  .lonely-take { font-size: 15px; }
   .panel.result.me .btn.wide { margin-top: 14px; }
 }
 
@@ -438,3 +444,12 @@ form { display: flex; flex-direction: column; gap: 14px; }
 .reveal-label { font-size: 9px; color: var(--ink-3); margin-bottom: -6px; }
 .rank { margin: 14px 0 0; font-size: 15px; color: var(--ink-2); }
 .rank b { font-weight: 500; color: var(--tc, var(--ink)); font-size: 18px; }
+
+/* travel from the temperature card */
+.me-row { all: unset; box-sizing: border-box; display: grid; grid-template-columns: minmax(0, 1fr) 96px 30px; align-items: center; column-gap: 10px; font-size: 10px; color: var(--ink-3); cursor: pointer; padding: 3px 6px; margin: 0 -6px; border-left: 1px solid transparent; transition: background 160ms, border-color 160ms; }
+.me-row:hover { background: rgba(244,244,241,0.05); }
+.me-row:focus-visible { outline: 1px solid var(--ink-2); }
+.me-row.sel { background: rgba(244,244,241,0.08); border-left-color: var(--ink); }
+.me-row.sel .me-text, .me-row:hover .me-text { color: var(--ink); }
+.me-hint .link-btn { all: unset; cursor: pointer; color: var(--ink); letter-spacing: inherit; }
+.me-hint .link-btn:hover { text-decoration: underline; }

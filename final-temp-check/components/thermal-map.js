@@ -892,7 +892,7 @@ export class ThermalMap {
       // keep the heat tag fully off the leader: above-right of a descending line, below-right of an ascending one
       const desc = (ey - ly) * (ex - lx) >= 0;
       // while voting the card shows YOUR reading, so the take's own temperature stays off the map
-      if (this.mode !== 'warmup') this._text(ctx, tierFor((tk.h ?? 0.5) * 100).short, mx + 9, desc ? my - 8 : my + 14, 0.9 * k);
+      if (this.mode !== 'warmup' && this.mode !== 'me') this._text(ctx, tierFor((tk.h ?? 0.5) * 100).short, mx + 9, desc ? my - 8 : my + 14, 0.9 * k);
     }
   }
 
