@@ -426,3 +426,30 @@ test('demo mode: votes show in the reveal but are not saved; no daily limit', as
   assert.equal((await place({ text: 'Demo take number one.', demo: true }, { anon, now })).status, 200);
   assert.equal((await place({ text: 'Demo take number two.', demo: true }, { anon, now })).status, 200);
 });
+
+import { pickDaily, nyDay, nyDayStart, dayNumber } from '../lib/daily.mjs';
+test('daily set: same 6 for a given day, different across days, players cycle in, recent ones rest', () => {
+  const mk = (i, a, d, extra = {}) => ({ id: `s${i}`, text: `seed take number ${i}`, agreeCount: a, disagreeCount: d, heatPercentile: (i * 7) % 100, ...extra });
+  const seeds = Array.from({ length: 60 }, (_, i) => mk(i, 3 + (i % 9), 2 + ((i * 3) % 7)));
+  const dayStart = Date.parse('2026-12-10T05:00:00Z');
+  const players = [
+    { id: 'p1', text: 'Players take one', agreeCount: 3, disagreeCount: 3, createdAt: dayStart - 5e6 },
+    { id: 'p1b', text: 'players take ONE!', agreeCount: 4, disagreeCount: 3, createdAt: dayStart - 4e6 },
+    { id: 'p2', text: 'Too few votes yet', agreeCount: 1, disagreeCount: 1, createdAt: dayStart - 5e6 },
+    { id: 'p3', text: 'Written today', agreeCount: 9, disagreeCount: 9, createdAt: dayStart + 1e6 }
+  ];
+  const a = pickDaily({ day: '2026-12-10', seeds, players, dayStart });
+  const b = pickDaily({ day: '2026-12-10', seeds, players, dayStart });
+  const c = pickDaily({ day: '2026-12-11', seeds, players, dayStart });
+  assert.equal(a.length, 6);
+  assert.deepEqual(a.map((t) => t.id), b.map((t) => t.id), 'deterministic per day');
+  assert.notDeepEqual(a.map((t) => t.id).sort(), c.map((t) => t.id).sort(), 'a new set each day');
+  assert.equal(a.filter((t) => t.id === 'p1' || t.id === 'p1b').length, 1, 'players with 5+ votes cycle in, duplicates once');
+  assert.ok(!a.some((t) => t.id === 'p2' || t.id === 'p3'), 'not under 5 votes, not written today');
+  assert.ok(a.every((t) => t.agreeCount + t.disagreeCount >= 5));
+  const rest = pickDaily({ day: '2026-12-10', seeds, players, dayStart, recent: new Set(a.map((t) => t.id)) });
+  assert.ok(!rest.some((t) => a.some((x) => x.id === t.id)), 'nothing from the last week repeats');
+  assert.equal(nyDay(Date.parse('2026-12-10T04:30:00Z')), '2026-12-09', 'the day turns at midnight in New York');
+  assert.equal(nyDayStart(Date.parse('2026-12-10T12:00:00Z')), dayStart);
+  assert.equal(dayNumber('2026-12-08'), 1);
+});

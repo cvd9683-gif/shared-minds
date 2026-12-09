@@ -7,9 +7,10 @@ import { fallbackModerate } from './moderation-fallback.mjs';
 import { hasOpenAI, openaiModerate, openaiEmbed, OPENAI_SOURCE, EMBED_MODEL, EMBED_DIMS, MODERATION_MODEL } from './openai.mjs';
 import { store, storageStatus, firebaseConfigured } from './store.mjs';
 import { getRuntimeUserTestTakes } from './usertest.mjs';
-import { curateWarmup } from './warmup.mjs';
 import { TOPICS } from './standout.mjs';
 import { nextAllowedAt } from './anon.mjs';
+import { normText } from './usertest.mjs';
+import { pickDaily, nyDay, nyDayStart, dayNumber } from './daily.mjs';
 
 export const MAX_LEN = 140;
 export const MIN_LEN = 6;
@@ -61,17 +62,36 @@ async function gather() {
   return { seedOut, visitors, userTest, rawTakes: state.takes };
 }
 
-function warmupFrom({ seedOut, visitors, userTest }, exclude = []) {
-  const classic = seedOut.filter((s) => s.isWarmup).sort((a, b) => a.warmupOrder - b.warmupOrder);
-  // User Test and internet-argument takes have no seeded votes, so they rotate in to collect real ones
-  const bakedUT = seedOut.filter((s) => s.source === 'usertest' || s.source === 'internet');
-  const deciding = seedOut.filter((s) => s.isDeciding);
-  return curateWarmup({ classic, deciding, visitor: visitors, usertest: [...bakedUT, ...userTest], exclude });
+
+// Today's Temp Check: the same 6 takes for everyone, picked once and frozen for the day.
+export async function dailyWarmup(g, now = Date.now()) {
+  const day = nyDay(now);
+  const all = [...g.seedOut, ...g.visitors, ...g.userTest];
+  const byId = new Map(all.map((t) => [t.id, t]));
+  let ids = null;
+  try { ids = await store.getDaily(day); } catch {}
+  if (!ids || ids.length < 6 || !ids.every((id) => byId.has(id))) {
+    const recent = new Set();
+    for (let k = 1; k <= 7; k++) { try { for (const id of (await store.getDaily(nyDay(now - k * 864e5))) || []) recent.add(id); } catch {} }
+    const players = [...g.visitors, ...g.userTest, ...g.seedOut.filter((t) => t.source === 'usertest')];
+    const playerIds = new Set(players.map((t) => t.id));
+    const seeds = g.seedOut.filter((t) => !playerIds.has(t.id));
+    const recentText = new Set([...recent].map((id) => byId.get(id)?.text).filter(Boolean).map(normText));
+    ids = pickDaily({ day, seeds, players, recent, recentText, dayStart: nyDayStart(now) }).map((t) => t.id);
+    try { await store.putDaily(day, ids); } catch {}
+  }
+  const visitorIds = new Set([...g.visitors, ...g.userTest].map((t) => t.id));
+  return ids.map((id, i) => {
+    const t = byId.get(id);
+    const fromPlayer = visitorIds.has(id) || t.source === 'usertest';
+    return { ...t, source: fromPlayer ? 'player' : 'seed', isWarmup: true, warmupOrder: i + 1, day, dayNo: dayNumber(day) };
+  });
 }
 
 export async function listTakes({ exclude = [] } = {}) {
   const g = await gather();
-  const warmup = warmupFrom(g, exclude);
+  void exclude;
+  const warmup = await dailyWarmup(g);
   const userTakes = [...g.visitors, ...g.userTest];
   return { status: 200, body: { seeds: g.seedOut, userTakes, warmup, count: g.seedOut.length + userTakes.length, poolSize: g.visitors.length + g.userTest.length + g.seedOut.filter((s) => s.source === 'usertest').length } };
 }
@@ -102,9 +122,9 @@ export async function getTake(id) {
   return { status: 200, body: { take: { ...take, votes, prediction: raw?.prediction ?? null }, neighbors } };
 }
 
-export async function warmup({ exclude = [] } = {}) {
+export async function warmup({ now = Date.now() } = {}) {
   const g = await gather();
-  return { status: 200, body: { warmup: warmupFrom(g, exclude) } };
+  return { status: 200, body: { warmup: await dailyWarmup(g, now) } };
 }
 
 export async function vote(body) {

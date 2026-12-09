@@ -26,12 +26,8 @@ test('GET /api/takes returns seeds (no embeddings), user takes and the 6 warm-up
   for (const k of ['id', 'text', 'x', 'y', 'heatPercentile', 'agreeCount', 'disagreeCount', 'agreePct', 'isWarmup']) assert.ok(k in s, `seed has ${k}`);
   assert.ok(!('embedding512' in s), 'embeddings stay server-side');
   assert.equal(body.warmup.length, 6);
-  assert.equal(body.warmup[0].text, 'Most meetings could have been an email.', 'consensus opener');
-  if (body.poolSize === 0) {
-    const ds = body.warmup.filter((w) => w.isDeciding);
-    assert.equal(ds.length, 3, 'three of Cathy\'s deciding takes rotate into a fresh warm-up');
-    assert.equal(body.warmup.filter((w) => w.isWarmup && w.warmupOrder && !w.isDeciding).length, 3);
-  }
+  assert.ok(body.warmup[0].agreeCount / (body.warmup[0].agreeCount + body.warmup[0].disagreeCount) >= 0.7, 'consensus opener');
+  assert.ok(body.warmup[0].dayNo >= 1, 'numbered like a daily puzzle');
   assert.equal(body.seeds.filter((s) => s.isDeciding).length, 8, 'all 8 deciding takes are seeded');
   assert.ok(Array.isArray(body.userTakes));
 });
@@ -70,25 +66,20 @@ test('POST /api/place validates, moderates, and places with kNN', async () => {
   assert.ok(t.userTakes.some((u) => u.id === r.body.take.id), 'new take shows up in /api/takes');
 });
 
-test('GET /api/warmup only serves takes with real votes; a submission joins once it has 5', async () => {
-  const placed = await post('/api/place', { text: 'Every bodega should have a reading nook.' });
+test('GET /api/warmup is today\'s set: the same 6 for everyone, all with real votes', async () => {
+  const placed = await post('/api/place', { text: 'Every bodega should have a reading nook.', demo: true });
   assert.equal(placed.status, 200);
   const id = placed.body.take.id;
-  for (let i = 0; i < 10; i++) {
+  const first = (await get('/api/warmup')).body.warmup;
+  assert.equal(first.length, 6);
+  assert.equal(new Set(first.map((w) => w.id)).size, 6, 'no duplicates');
+  assert.ok(first.every((w) => w.agreeCount + w.disagreeCount >= 5), 'nobody is the first to vote');
+  for (let i = 0; i < 5; i++) assert.equal((await post('/api/vote', { takeId: id, vote: i % 2 ? 'agree' : 'disagree' })).status, 200);
+  for (let i = 0; i < 5; i++) {
     const { status, body } = await get('/api/warmup');
     assert.equal(status, 200);
-    assert.equal(body.warmup.length, 6);
-    assert.equal(new Set(body.warmup.map((w) => w.id)).size, 6, 'no duplicates');
-    assert.ok(body.warmup.every((w) => w.agreeCount + w.disagreeCount >= 5), 'nobody is the first to vote');
-    assert.ok(!body.warmup.some((w) => w.id === id), 'a fresh submission waits for votes');
-  }
-  for (let i = 0; i < 5; i++) assert.equal((await post('/api/vote', { takeId: id, vote: i % 2 ? 'agree' : 'disagree' })).status, 200);
-  let seen = false;
-  for (let i = 0; i < 40 && !seen; i++) seen = (await get('/api/warmup')).body.warmup.some((w) => w.id === id && w.source === 'visitor');
-  assert.ok(seen, 'with 5 votes it can show up in the warm-up');
-  for (let i = 0; i < 10; i++) {
-    const { body } = await get(`/api/warmup?exclude=${id}`);
-    assert.ok(!body.warmup.some((w) => w.id === id), 'excluded for its author');
+    assert.deepEqual(body.warmup.map((w) => w.id), first.map((w) => w.id), 'frozen for the day, same for everyone');
+    assert.ok(!body.warmup.some((w) => w.id === id), 'today\'s takes wait for a later day');
   }
 });
 

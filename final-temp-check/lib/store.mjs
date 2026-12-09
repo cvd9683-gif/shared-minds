@@ -62,6 +62,8 @@ const local = {
     await persistLocal();
     return take;
   },
+  async getDaily(day) { return loadLocal().daily?.[day] || null; },
+  async putDaily(day, ids) { const s = loadLocal(); (s.daily ||= {})[day] = ids; await persistLocal(); return ids; },
   _reset() { mem = emptyState(); return persistLocal(); }
 };
 
@@ -99,7 +101,9 @@ const firebase = {
   async addTake(take) {
     await fb(`takes/${take.id}`, { method: 'PUT', body: JSON.stringify(take) });
     return take;
-  }
+  },
+  async getDaily(day) { const v = await fb(`daily/${day}`); return Array.isArray(v) ? v : null; },
+  async putDaily(day, ids) { await fb(`daily/${day}`, { method: 'PUT', body: JSON.stringify(ids) }); return ids; }
 };
 
 let lastFirebaseError = null;
@@ -118,6 +122,8 @@ export const store = {
   getState: () => withFallback((s) => s.getState()),
   addVote: (id, vote, guess) => withFallback((s) => s.addVote(id, vote, guess)),
   addTake: (take) => withFallback((s) => s.addTake(take)),
+  getDaily: (day) => withFallback((s) => s.getDaily(day)),
+  putDaily: (day, ids) => withFallback((s) => s.putDaily(day, ids)),
   resetLocal: () => local._reset()
 };
 
