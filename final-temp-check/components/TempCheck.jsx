@@ -63,22 +63,16 @@ const readMe = () => { try { return JSON.parse(localStorage.getItem(ME_KEY) || '
 // today's six votes, kept so the results card can be reopened all day
 const DAY_KEY = 'tc-day';
 const readDay = () => { try { const d = JSON.parse(localStorage.getItem(DAY_KEY) || 'null'); return d && d.day === localDay() && Array.isArray(d.rows) ? d : null; } catch { return null; } };
-// the text you send a friend: your reading, then each take with how you voted
+// the text you send a friend, Wordle-style: one square per vote, coloured by how alone you were
 const TIER_EMOJI = { room: '\u{1F7EA}', luke: '\u{1F7E6}', hot: '\u{1F7E8}', scorch: '\u{1F7E5}' };
-const clip = (t, n = 56) => (t.length > n ? `${t.slice(0, n - 1).trimEnd()}\u2026` : t);
 function shareText({ reading, rank, dayNo, url }) {
   const tier = tierFor(reading.deg);
-  const lines = reading.rows.map((r) => `${TIER_EMOJI[tierFor(100 - r.pct).key] || '\u2B1C'} ${r.choice === 'agree' ? 'Agreed' : 'Disagreed'}: ${clip(r.text)}`);
   return [
-    `Temp Check${dayNo ? ` #${dayNo}` : ''} \u{1F321}\uFE0F`,
-    `I run ${tier.name} \u00B7 ${reading.deg}\u00B0`,
+    `Temp Check${dayNo ? ` #${dayNo}` : ''} \u{1F321}\uFE0F ${tier.name} ${reading.deg}\u00B0`,
+    reading.rows.map((r) => TIER_EMOJI[tierFor(100 - r.pct).key] || '\u2B1C').join(''),
     rank != null ? `Hotter than ${rank}% of the room` : null,
-    '',
-    ...lines,
-    '',
-    'What did you think?',
     url
-  ].filter((l) => l !== null).join('\n');
+  ].filter(Boolean).join('\n');
 }
 const tzParam = () => `tz=${new Date().getTimezoneOffset()}`;
 const readChoices = () => { try { return JSON.parse(localStorage.getItem('tc-choice') || '{}') || {}; } catch { return {}; } };
