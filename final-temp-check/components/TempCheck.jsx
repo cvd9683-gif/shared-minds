@@ -36,6 +36,30 @@ function fmtWait(at) {
   const h = Math.floor(total / 60), m = total % 60;
   return h ? `${h}h ${m}m` : `${m}m`;
 }
+// Your temperature: how alone you were across today's votes. For each vote, the share of people
+// who voted the other way; averaged, that is your reading on the same 0–100° scale as a take.
+const ME_KEY = 'tc-me';
+function readingOf(results) {
+  if (!results.length) return null;
+  const rows = results.map((r) => {
+    const side = r.choice === 'agree' ? r.agreeCount : r.total - r.agreeCount;
+    return { ...r, side, pct: r.total ? Math.round((side / r.total) * 100) : 100 };
+  });
+  const deg = Math.round(rows.reduce((a, r) => a + (100 - r.pct), 0) / rows.length);
+  return {
+    deg, n: rows.length,
+    minority: rows.filter((r) => r.side * 2 < r.total).length,
+    loneliest: rows.reduce((a, r) => (r.pct < a.pct ? r : a)),
+    rows
+  };
+}
+const ME_COPY = {
+  room: 'You agree with the room almost every time.',
+  luke: 'Mostly with the crowd, with a few opinions of your own.',
+  hot: 'You split from the room more often than most.',
+  scorch: 'Almost nobody votes the way you do.'
+};
+const readMe = () => { try { return JSON.parse(localStorage.getItem(ME_KEY) || 'null'); } catch { return null; } };
 const tzParam = () => `tz=${new Date().getTimezoneOffset()}`;
 const readChoices = () => { try { return JSON.parse(localStorage.getItem('tc-choice') || '{}') || {}; } catch { return {}; } };
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -69,7 +93,7 @@ function useCountUp(target, ms = 900, delay = 0) {
 const reducedMotion = () => typeof window !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Under 5 votes the reading is mostly the map, so it is shown as an early read: faint mercury,
 // no big number, and "Leaning …" instead of a confident tier.
-function Thermometer({ value, votes = 0, broke = false, delay = 250 }) {
+function Thermometer({ value, votes = 0, broke = false, delay = 250, cap = null }) {
   const early = !broke && votes < VOTES_FOR_CROWD;
   const target = broke ? 104 : Math.max(0, Math.min(100, value));
   const [lvl, setLvl] = useState(0);
@@ -111,7 +135,7 @@ function Thermometer({ value, votes = 0, broke = false, delay = 250 }) {
       ) : (
         <div className="thermo-read" role="img" aria-label={`${Math.round(Math.min(100, target))} degrees: ${broke ? TOO_CLEVER.name : tierFor(target).name}`}>
           <b className="mono">{Math.round(shown)}{offScale && <em>+</em>}<span>°</span></b>
-          <span className="thermo-cap mono">{Math.round(Math.min(100, shown))}% DISAGREE</span>
+          <span className="thermo-cap mono">{cap ?? `${Math.round(Math.min(100, shown))}% DISAGREE`}</span>
           <div className="tier-name">{tier.name}</div>
         </div>
       )}
@@ -157,7 +181,7 @@ function VoteReveal({ reveal, last, onNext }) {
       <p className="tier-line stagger s2">{few
         ? (reveal.fresh ? `A new take. New takes start hot and settle as people vote; yours just counted. It gets a real reading at ${VOTES_FOR_CROWD} votes.` : `Needs more votes. This is where the map puts it for now; the reading firms up at ${VOTES_FOR_CROWD}.`)
         : reveal.tier.vote}</p>
-      <button className="btn primary wide stagger s3" onClick={onNext} autoFocus>{last ? 'Add your own' : 'Next take'}<span className="arrow">→</span></button>
+      <button className="btn primary wide stagger s3" onClick={onNext} autoFocus>{last ? 'See your temperature' : 'Next take'}<span className="arrow">→</span></button>
     </div>
   );
 }
@@ -186,7 +210,8 @@ export default function TempCheck() {
   const [statusError, setStatusError] = useState(null);
   const [fresh, setFresh] = useState(false);    // landed this session
   const [showCard, setShowCard] = useState(true);
-  const [jIdx, setJIdx] = useState(0);          // stop in the "my 6 votes" journey
+  const [results, setResults] = useState([]);   // today's 6 votes, as revealed
+  const [me, setMe] = useState(null);           // { day, deg, minority, n } saved after the last vote
   const [choices, setChoices] = useState({});   // how this browser voted, by take id
   const [hover, setHover] = useState(null);
   const [warmSeq, setWarmSeq] = useState(null);
@@ -235,7 +260,7 @@ export default function TempCheck() {
     setTopic(TOPIC_KEYS[Math.floor(Math.random() * TOPIC_KEYS.length)]);
     const reset = q.get('reset') === '1';
     if (reset) {
-      try { for (const k of [RUN_KEY, 'tc-mine', 'tc-voted', 'tc-seen', 'tc-choice']) localStorage.removeItem(k); } catch {}
+      try { for (const k of [RUN_KEY, 'tc-mine', 'tc-voted', 'tc-seen', 'tc-choice', ME_KEY]) localStorage.removeItem(k); } catch {}
       q.delete('reset');
       const qs = q.toString();
       window.history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : ''));
@@ -243,6 +268,7 @@ export default function TempCheck() {
     const r = readRun();
     setRun(r);
     setChoices(readChoices());
+    setMe(readMe());
     if (reset) clearPlayed();
     setPlayed(readPlayed());
     const t = q.get('take');
@@ -297,7 +323,7 @@ export default function TempCheck() {
   const begin = async () => {
     if (readPlayed() === localDay()) { setPlayed(localDay()); return; }
     setStarting(true);
-    setReveal(null); setVotes({});
+    setReveal(null); setVotes({}); setResults([]);
     try {
       const exclude = [...myIds(), ...votedIds().slice(-40)].slice(-50);
       const r = await fetch(`/api/warmup?exclude=${encodeURIComponent(exclude.join(','))}`, { cache: 'no-store' });
@@ -374,16 +400,30 @@ export default function TempCheck() {
     const m = mapRef.current;
     if (!m || !dataReady) return;
     const mobile = isMobile();
+    const sx = mobile ? m.w * 0.5 : Math.max(m.w * 0.64, 560);
+    const at = (w) => m.byId?.get(w.id) || w;
+    // the line your votes draw: agree pulls you toward a take, disagree pushes you away
+    const trail = (upto) => computePath(warmup.slice(0, upto).map(at), votes, null);
     if (phase === 'warmup' && current) {
       if (!revealed) {
-        // blind: no line, ring, coordinates or highlight until they vote + guess
+        // blind: nothing gives the next take away. The camera eases back from where you just were.
         m.setFocus(null);
-        m.flyTo(0, 0, mobile ? 0.92 : 1.04, { screenX: mobile ? m.w * 0.5 : Math.max(m.w * 0.64, 560), screenY: mobile ? m.h * 0.27 : m.h * 0.5, duration: 1300 });
+        if (idx === 0) { m.setPath(null); m.flyTo(0, 0, mobile ? 0.92 : 1.04, { screenX: sx, screenY: mobile ? m.h * 0.27 : m.h * 0.5, duration: 1300 }); }
+        else { const prev = at(warmup[idx - 1]); m.flyTo(prev.x, prev.y, mobile ? 1.3 : 1.5, { screenX: sx, screenY: mobile ? m.h * 0.2 : m.h * 0.5, duration: 1100 }); }
       } else {
-        const t = m.byId?.get(current.id) || current;
-        m.flyTo(t.x, t.y, mobile ? 1.5 : 1.6, { screenX: mobile ? m.w * 0.5 : Math.max(m.w * 0.64, 560), screenY: mobile ? m.h * 0.2 : m.h * 0.48, duration: 1200 });
-        requestAnimationFrame(() => m.setFocus(t, panelLeader()));
+        // after the vote: travel to the take (pull back, dive in) and extend your line to it
+        const t = at(current);
+        m.setPath(trail(idx + 1)); m.showFullPath();
+        m.travelTo(t.x, t.y, mobile ? 2.4 : 2.9, { screenX: sx, screenY: mobile ? m.h * 0.2 : m.h * 0.48, duration: 1900, lift: idx === 0 ? 1.2 : 2 });
+        const id = setTimeout(() => m.setFocus(t, panelLeader()), 900);
+        return () => clearTimeout(id);
       }
+    } else if (phase === 'me') {
+      // the whole day's line, framed beside your reading
+      m.setFocus(null);
+      const steps = trail(warmup.length);
+      m.setPath(steps); m.showFullPath();
+      m.fitPoints([...steps, ...warmup.map(at)], mobile ? { x0: 0.08, x1: 0.92, y0: 0.08, y1: 0.3 } : { x0: 0.42, x1: 0.94, y0: 0.14, y1: 0.86 }, 2.4, 1600);
     } else if (phase === 'intro') {
       m.setFocus(null);
       m.flyTo(0, 0, 1.02, { screenX: mobile ? m.w * 0.5 : m.w * 0.6, duration: 1600 });
@@ -392,7 +432,7 @@ export default function TempCheck() {
       const pts = (mine?.takes || []).map((t) => m.byId?.get(t.id) || t);
       if (pts.length) m.fitPoints(pts, mobile ? { x0: 0.12, x1: 0.88, y0: 0.1, y1: 0.3 } : { x0: 0.5, x1: 0.9, y0: 0.2, y1: 0.8 }, 2.2, 1500);
     } else if (phase === 'drop' || phase === 'placing') {
-      m.setFocus(null);
+      m.setFocus(null); m.setPath(null);
       m.fitPoints(warmup.map((w) => m.byId?.get(w.id) || w), mobile ? { x0: 0.08, x1: 0.92, y0: 0.08, y1: 0.3 } : { x0: 0.46, x1: 0.94, y0: 0.14, y1: 0.86 }, 1.6);
     } else m.setFocus(null);
   }, [phase, idx, dataReady, current?.id, revealed, panelLeader, mine?.takes.length]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -424,25 +464,6 @@ export default function TempCheck() {
     m.travelTo(t.x, t.y, mobile ? 2.8 : 3.4, { screenX: mobile ? m.w * 0.5 : Math.min(m.w * 0.38, m.w - cardW - 260), screenY: mobile ? m.h * 0.2 : m.h * 0.5, duration: 1900, lift: m.view.zoom > 2 ? 1.8 : 1 });
   }, [landingOn, landingKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // ---- "My 6 votes": a trip from take to take, zoomed in, then home to your own ----
-  const stops = useMemo(() => (pathSteps ? pathSteps.map((s, i) => ({ ...s, i })).filter((s) => s.take) : []), [pathSteps]);
-  const takeById = useMemo(() => new Map(allTakes.map((t) => [t.id, t])), [allTakes]);
-  useEffect(() => {
-    const m = mapRef.current;
-    if (!m || phase !== 'journey' || !stops.length) return;
-    const st = stops[Math.min(jIdx, stops.length - 1)];
-    const t = m.byId?.get(st.take.id) || st.take;
-    const mobile = isMobile();
-    m.setLanding(null); m.setOwn(null); m.setFocus(null);
-    m.setPath(pathSteps.slice(0, st.i + 1).map((s) => ({ ...s, take: s.take && (m.byId?.get(s.take.id) || s.take) })));
-    m.showFullPath();
-    m.travelTo(t.x, t.y, mobile ? 3 : 3.8, {
-      screenX: mobile ? m.w * 0.5 : Math.min(m.w * 0.38, m.w - 420 - 260), screenY: mobile ? m.h * 0.2 : m.h * 0.5,
-      duration: 2300, lift: 2.4
-    });
-    const id = setTimeout(() => m.setFocus(t, panelLeader()), 1700);
-    return () => clearTimeout(id);
-  }, [phase, jIdx, stops]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { const m = mapRef.current; if (m?.landing && focusNeighbors?.length) m.landing.neighbors = focusNeighbors; }, [focusNeighbors]);
 
   // ---- warm-up: one tap, then the reveal ----
@@ -464,6 +485,7 @@ export default function TempCheck() {
     const counted = { heatPercentile: current.heatPercentile, kind: current.kind, source: current.source, agreeCount: res.agreeCount, disagreeCount: res.disagreeCount, agreePct: res.agreePct };
     const s = standOut(counted);
     setReveal({ ...res, choice, total: res.agreeCount + res.disagreeCount, standOut: s, tier: tierFor(s), fresh: isNewKind(counted) });
+    setResults((rs) => [...rs.filter((r) => r.id !== current.id), { id: current.id, text: current.text, choice, agreeCount: res.agreeCount, total: res.agreeCount + res.disagreeCount }]);
     setVoting(false);
     mapRef.current?.updateTake(current.id, counted);
   };
@@ -492,9 +514,20 @@ export default function TempCheck() {
   const next = useCallback(() => {
     setReveal(null);
     if (idx < warmup.length - 1) setIdx((i) => i + 1);
-    else if (canAdd) { setDropStep('write'); setPhase('drop'); }
+    else setPhase('me');
+  }, [idx, warmup.length]);
+  const reading = useMemo(() => readingOf(results), [results]);
+  useEffect(() => {
+    if (phase !== 'me' || !reading) return;
+    const rec = { day: localDay(), deg: reading.deg, minority: reading.minority, n: reading.n };
+    try { localStorage.setItem(ME_KEY, JSON.stringify(rec)); } catch {}
+    setMe(rec);
+  }, [phase, reading]);
+  const afterMe = () => {
+    if (canAdd) { setDropStep('write'); setPhase('drop'); }
     else { loadMine(); setPhase('mine'); }
-  }, [idx, warmup.length, canAdd, loadMine]);
+  };
+  const meToday = me && me.day === localDay() ? me : null;
 
   // ---- drop (one take per browser): write it, then straight to its temperature ----
   const shuffleTopic = () => setTopic((t) => TOPIC_KEYS[(TOPIC_KEYS.indexOf(t) + 1 + Math.floor(Math.random() * (TOPIC_KEYS.length - 1))) % TOPIC_KEYS.length]);
@@ -563,18 +596,6 @@ export default function TempCheck() {
     if (tk.id !== focusId) setStatus(null);
     setFocusId(tk.id); setShowCard(true); setFresh(false); setPhase('landed');
   };
-  const startJourney = () => { setJIdx(0); setShowCard(false); setPhase('journey'); };
-  const endJourney = () => { mapRef.current?.setFocus(null); if (myTakeId) { setStatus(null); setFocusId(myTakeId); } setShowCard(true); setFresh(false); setPhase('landed'); };
-  useEffect(() => {
-    if (phase !== 'journey') return;
-    const onKey = (e) => {
-      if (e.key === 'ArrowRight') setJIdx((j) => Math.min(stops.length - 1, j + 1));
-      else if (e.key === 'ArrowLeft') setJIdx((j) => Math.max(0, j - 1));
-      else if (e.key === 'Escape') endJourney();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [phase, stops.length]); // eslint-disable-line react-hooks/exhaustive-deps
   const addAnother = () => { setDraft(''); setPlaceError(null); setDropStep('write'); setPhase('drop'); };
   const backToMine = openMine;
   const startFresh = () => {
@@ -590,7 +611,7 @@ export default function TempCheck() {
     setCopied(true); setTimeout(() => setCopied(false), 1600);
   };
 
-  const stepNo = phase === 'intro' || phase === 'boot' || phase === 'mine' ? 0 : phase === 'warmup' ? 1 : phase === 'drop' || phase === 'placing' ? 2 : 3;
+  const stepNo = phase === 'intro' || phase === 'boot' || phase === 'mine' ? 0 : phase === 'warmup' || phase === 'me' ? 1 : phase === 'drop' || phase === 'placing' ? 2 : 3;
   const takeCount = allTakes.length;
   const live = focusTake && status?.take?.id === focusId;
   const nVotes = live ? votesOf(focusTake) : null;
@@ -620,10 +641,6 @@ export default function TempCheck() {
       ? (owner ? 'New takes start hot: right now you\u2019re the only one who has said it. As people vote, it cools off or stays hot.' : `A new take. It starts hot and settles as people vote; it gets a real reading at ${VOTES_FOR_CROWD} votes.`)
       : `Early read from the map. Once ${VOTES_FOR_CROWD} people vote, it gets a real temperature.`)
     : owner ? ownTier.own : ownTier.vote;
-  const stop = phase === 'journey' && stops.length ? stops[Math.min(jIdx, stops.length - 1)] : null;
-  const stopTake = stop ? takeById.get(stop.take.id) || stop.take : null;
-  const lastStop = stop && jIdx >= stops.length - 1;
-  const nVoteStops = stops.filter((s) => s.kind === 'vote').length;
   const hoverTier = hover ? tierFor(standOut(hover.take)) : null;
 
   return (
@@ -655,6 +672,7 @@ export default function TempCheck() {
           {loadError && <p className="error">Could not load the map ({loadError}). <button className="link" onClick={load}>Retry</button></p>}
           {playedToday ? (
             <>
+              {meToday && <p className="me-line mono">TODAY YOU RAN <b className={`tier-${tierFor(meToday.deg).key}`}>{tierFor(meToday.deg).short} · {meToday.deg}°</b> · MINORITY {meToday.minority} OF {meToday.n}</p>}
               <button className="btn primary wide" onClick={explore}>Explore the map<span className="arrow">→</span></button>
               <p className="fine mono">TODAY&rsquo;S TEMP CHECK IS DONE · NEXT ONE IN {fmtWait(nextLocalMidnight()).toUpperCase()}</p>
             </>
@@ -671,6 +689,7 @@ export default function TempCheck() {
         <section className="panel mine" ref={panelRef}>
           <div className="eyebrow"><span>MY TAKES</span><span className="mono">{mine.takes.length} ON THE MAP</span></div>
           <h2>{Object.keys(newBy).length ? 'People have been voting.' : 'Your takes, live.'}</h2>
+          {meToday && <p className="me-line mono">TODAY YOU RAN <b className={`tier-${tierFor(meToday.deg).key}`}>{tierFor(meToday.deg).short} · {meToday.deg}°</b> · MINORITY {meToday.minority} OF {meToday.n}</p>}
           <ol className="mine-list">
             {mine.takes.map((t) => {
               const tier = tierFor(standOut(t), { own: true, votes: t.votes ?? votesOf(t) });
@@ -798,7 +817,7 @@ export default function TempCheck() {
               )}
               <div className="row stagger s3">
                 {owner
-                  ? (pathSteps ? <button className="btn" onClick={startJourney}>Replay my {nVoteStops} votes</button> : <button className="btn" onClick={openMine}>My take</button>)
+                  ? <button className="btn" onClick={openMine}>My takes</button>
                   : myTakeId ? <button className="btn" onClick={() => openTake(myTakeId)}>Back to my take</button>
                   : <button className="btn" onClick={startFresh}>Take the temp check</button>}
                 <button className="btn primary" onClick={explore}>Explore the map<span className="arrow">→</span></button>
@@ -808,40 +827,34 @@ export default function TempCheck() {
         </section>
       )}
 
-      {phase === 'journey' && stop && (
-        <section key={`j${jIdx}`} className="panel result journey" ref={panelRef}>
-          <div className="eyebrow">
-            <span>{stop.kind === 'own' ? 'WHERE YOUR VOTES LED' : `YOUR VOTES · ${String(jIdx + 1).padStart(2, '0')}`}</span>
-            <span className="mono">{jIdx + 1} / {stops.length}</span>
+      {phase === 'me' && reading && (
+        <section className="panel result me" ref={panelRef}>
+          <div className="eyebrow"><span>YOUR TEMPERATURE · TODAY</span><span className="mono">{reading.n} VOTES</span></div>
+          <h2 className="me-title">{`You run ${tierFor(reading.deg).name.toLowerCase()}.`}</h2>
+          <Thermometer value={reading.deg} votes={99} delay={400} cap={`AVG. ${reading.deg}% VOTED THE OTHER WAY`} />
+          <div className="me-rows stagger s1" aria-label="Your six votes">
+            {reading.rows.map((r) => (
+              <div key={r.id} className="me-row" title={r.text}>
+                <span className="me-text">{r.text}</span>
+                <span className="me-bar"><i className={r.side * 2 < r.total ? 'alone' : ''} style={{ width: `${r.pct}%` }} /></span>
+                <span className="mono">{r.pct}%</span>
+              </div>
+            ))}
+            <p className="micro">HOW MANY VOTED LIKE YOU, VOTE BY VOTE</p>
           </div>
-          <div className="progress" style={{ gridTemplateColumns: `repeat(${stops.length}, 1fr)` }}>{stops.map((s, i) => <i key={i} className={i < jIdx ? 'done' : i === jIdx ? 'now' : ''} />)}</div>
-          <blockquote className="take-text own">{stopTake.text}</blockquote>
-          {stop.kind === 'vote' ? (() => {
-            const ag = stopTake.agreeCount || 0, n = votesOf(stopTake);
-            const side = stop.vote === 'agree' ? ag : n - ag;
-            const stand = standOf(side, n);
-            return (
-              <>
-                <p className="you-said mono"><i className={stop.vote} />YOU {stop.vote === 'agree' ? 'AGREED' : 'DISAGREED'}</p>
-                <Split agree={ag} disagree={n - ag} side={stop.vote} />
-                <p className="count-line">{stand && <><strong>{stand}</strong> </>}{side} of {n} {stop.vote === 'agree' ? 'agreed' : 'disagreed'}, like you.</p>
-                <p className="tier-line dim">{stop.vote === 'agree' ? 'Agreeing pulled your line toward this take.' : 'Disagreeing pushed your line away from it.'}</p>
-              </>
-            );
-          })() : (
-            <p className="tier-line">Your {nVoteStops} votes drew this line across the map. It ends here, at the take you wrote.</p>
-          )}
-          <div className="row">
-            <button className="btn" onClick={() => (jIdx ? setJIdx((j) => j - 1) : endJourney())}>{jIdx ? '← Back' : 'Close'}</button>
-            <button className="btn primary" onClick={() => (lastStop ? endJourney() : setJIdx((j) => j + 1))}>{lastStop ? 'See your take' : 'Next stop'}<span className="arrow">→</span></button>
+          <p className="count-line stagger s2"><strong>In the minority {reading.minority} of {reading.n} times.</strong> {ME_COPY[tierFor(reading.deg).key]}</p>
+          <div className="loneliest stagger s2">
+            <span className="micro">YOUR LONELIEST VOTE</span>
+            <blockquote>{reading.loneliest.text}</blockquote>
+            <span className="mono">ONLY {reading.loneliest.pct}% {reading.loneliest.choice === 'agree' ? 'AGREED' : 'DISAGREED'} LIKE YOU</span>
           </div>
+          <button className="btn primary wide stagger s3" onClick={afterMe}>{canAdd ? 'Now add your own take' : 'See my takes'}<span className="arrow">→</span></button>
         </section>
       )}
 
       {(phase === 'explore' || (phase === 'landed' && !showCard)) && (
         <nav className="dock">
           {myTakeId ? <button className="btn small" onClick={() => openTake(myTakeId)}>Your take</button> : focusTake && <button className="btn small" onClick={openCard}>This take</button>}
-          {pathSteps && <button className="btn small" onClick={startJourney}>My {nVoteStops} votes</button>}
           {!myTakeId && <button className="btn small" onClick={startFresh}>Take the temp check</button>}
         </nav>
       )}

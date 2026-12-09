@@ -396,7 +396,7 @@ export class ThermalMap {
     const to = { cx: x - (sx - this.w / 2) / s, cy: y - (sy - this.h / 2) / s, zoom: z };
     this.flight = { from: { ...this.view }, to, start: performance.now(), duration };
   }
-  // A journey hop: pull back mid-flight (zoom dips by `lift` at the halfway point), then dive in,
+  // A hop between takes: pull back mid-flight (zoom dips by `lift` at the halfway point), then dive in,
   // so moving between two takes reads as travelling across the map rather than sliding.
   travelTo(x, y, zoom, { lift = 2.2, duration = 2200, ...rest } = {}) {
     this.flyTo(x, y, zoom, { duration, ...rest });
@@ -881,7 +881,7 @@ export class ThermalMap {
     ctx.globalAlpha = k * (0.7 - pulse * 0.5);
     ctx.beginPath(); ctx.arc(x, y, 9 + pulse * 7, 0, Math.PI * 2); ctx.stroke();
     ctx.globalAlpha = 1;
-    this._box(ctx, x, y, half, { label: this.mode === 'journey' ? null : `${fmtCoord(tk.x)}  ${fmtCoord(tk.y)}`, alpha: k });
+    this._box(ctx, x, y, half, { label: this.mode === 'warmup' || this.mode === 'me' ? null : `${fmtCoord(tk.x)}  ${fmtCoord(tk.y)}`, alpha: k });
     if (this.leader) {
       const { x: lx, y: ly } = this.leader;
       const ex = lx < x - half ? x - half : lx > x + half ? x + half : x;
@@ -939,7 +939,7 @@ export class ThermalMap {
       lines.push({ ax, ay, bx: cx, by: cy, a: dimA });
       if (local >= 1) {
         const len = Math.hypot(bx - ax, by - ay);
-        if (len > 70 && dimA === 1 && this.mode !== 'journey') {
+        if (len > 70 && dimA === 1 && this.mode !== 'warmup' && this.mode !== 'me') {
           const d = Math.hypot(st.x - steps[k - 1].x, st.y - steps[k - 1].y);
           labels.push({ id: `m${k}`, kind: 'mid', l1: null, l2: (st.vote === 'disagree' ? '-' : '') + (d * 100).toFixed(4), anchor: { x: (ax + bx) / 2 - 2, y: (ay + by) / 2 - 2, w: 4, h: 4 }, optional: true, alpha: 0.9, rings: [0, 8, 18] });
         }
@@ -949,7 +949,7 @@ export class ThermalMap {
     // start marker + label
     const [sx, sy] = pts[0];
     boxes.push({ x: Math.round(sx) - 3.5, y: Math.round(sy) - 3.5, w: 7, h: 7, alpha: dimA, start: true });
-    if (dimA === 1 && this.mode !== 'journey') labels.push({ id: 'start', kind: 'mid', l1: null, l2: 'START  0.000000', anchor: { x: sx - 4, y: sy - 4, w: 8, h: 8 }, optional: true, alpha: 0.85 });
+    if (dimA === 1 && this.mode !== 'warmup' && this.mode !== 'me') labels.push({ id: 'start', kind: 'mid', l1: null, l2: 'START  0.000000', anchor: { x: sx - 4, y: sy - 4, w: 8, h: 8 }, optional: true, alpha: 0.85 });
 
     // 1) lines under everything
     for (const l of lines) this._line(ctx, l.ax, l.ay, l.bx, l.by, l.a, l.dash);
