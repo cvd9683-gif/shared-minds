@@ -122,9 +122,18 @@ export async function getTake(id) {
   return { status: 200, body: { take: { ...take, votes, prediction: raw?.prediction ?? null }, neighbors } };
 }
 
-export async function warmup({ now = Date.now() } = {}) {
+// Demo mode always includes one take almost nobody agrees with, so a presenter can show a hot
+// reading on purpose (agree with it). Real players get the plain daily set.
+export const DEMO_HOT_IDS = ['s233', 's006']; // front row of a theater; cereal with water
+export async function warmup({ now = Date.now(), demo = false } = {}) {
   const g = await gather();
-  return { status: 200, body: { warmup: await dailyWarmup(g, now) } };
+  const set = await dailyWarmup(g, now);
+  if (!demo || set.some((t) => DEMO_HOT_IDS.includes(t.id))) return { status: 200, body: { warmup: set } };
+  const hot = DEMO_HOT_IDS.map((id) => g.seedOut.find((t) => t.id === id)).find(Boolean);
+  if (!hot) return { status: 200, body: { warmup: set } };
+  const at = Math.min(4, set.length - 1); // fifth: late enough to land, early enough to talk about
+  const out = set.map((t, i) => (i === at ? { ...hot, source: 'seed', isWarmup: true, warmupOrder: i + 1, day: t.day, dayNo: t.dayNo } : t));
+  return { status: 200, body: { warmup: out } };
 }
 
 export async function vote(body) {

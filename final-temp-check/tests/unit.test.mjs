@@ -453,3 +453,15 @@ test('daily set: same 6 for a given day, different across days, players cycle in
   assert.equal(nyDayStart(Date.parse('2026-12-10T12:00:00Z')), dayStart);
   assert.equal(dayNumber('2026-12-08'), 1);
 });
+
+import { warmup, DEMO_HOT_IDS } from '../lib/api.mjs';
+test('demo set always has a deliberately hot take; the real set is untouched', async () => {
+  for (const d of ['2026-12-09T15:00:00Z', '2026-12-10T15:00:00Z', '2026-12-11T15:00:00Z', '2026-12-12T15:00:00Z']) {
+    const now = Date.parse(d);
+    const real = (await warmup({ now })).body.warmup, demo = (await warmup({ now, demo: true })).body.warmup;
+    assert.equal(demo.length, 6);
+    assert.ok(demo.some((t) => DEMO_HOT_IDS.includes(t.id)), `demo ${d} has a hot take`);
+    assert.equal(new Set(demo.map((t) => t.id)).size, 6);
+    assert.equal(real.filter((t, i) => demo[i].id !== t.id).length <= 1, true, 'at most one swap');
+  }
+});

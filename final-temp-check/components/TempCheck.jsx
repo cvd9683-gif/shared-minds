@@ -387,8 +387,7 @@ export default function TempCheck() {
     setStarting(true);
     setReveal(null); setVotes({}); setResults([]);
     try {
-      const exclude = demo ? myIds() : [...myIds(), ...votedIds().slice(-40)].slice(-50);
-      const r = await fetch(`/api/warmup?exclude=${encodeURIComponent(exclude.join(','))}`, { cache: 'no-store' });
+      const r = await fetch(`/api/warmup${demo ? '?demo=1' : ''}`, { cache: 'no-store' });
       const j = await r.json();
       if (r.ok && j.warmup?.length) setWarmSeq(j.warmup); else setWarmSeq(data?.warmup || null);
     } catch { setWarmSeq(data?.warmup || null); }
