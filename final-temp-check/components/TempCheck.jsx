@@ -229,10 +229,11 @@ export default function TempCheck() {
   const mineIds = useMemo(() => new Set((mine?.takes || []).map((t) => t.id)), [mine]);
   const owner = Boolean(focusId && (mineIds.has(focusId) || run?.take.id === focusId));
   const [played, setPlayed] = useState(null);   // the local day of your last play (cookie)
+  const [demo, setDemo] = useState(false);      // ?demo=1: no daily limit, votes not saved (for presenting)
   const today = localDay();
-  const playedToday = played === today;
+  const playedToday = !demo && played === today;
   const runToday = Boolean(run && localDay(run.createdAt) === today);
-  const canAdd = (mine ? mine.canAdd : true) && !runToday; // one take a day
+  const canAdd = demo || ((mine ? mine.canAdd : true) && !runToday); // one take a day
   const myTakeId = run?.take.id || mine?.takes[0]?.id || null;
 
   // My Takes for this browser, plus how many votes arrived since the last look
@@ -265,6 +266,13 @@ export default function TempCheck() {
       const qs = q.toString();
       window.history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : ''));
     }
+    if (q.get('demo') === '1') { try { localStorage.setItem('tc-demo', '1'); } catch {} }
+    if (q.get('demo') === '0') { try { localStorage.removeItem('tc-demo'); } catch {} }
+    if (q.has('demo')) { q.delete('demo'); const qs = q.toString(); window.history.replaceState(null, '', window.location.pathname + (qs ? `?${qs}` : '')); }
+    let isDemo = false; try { isDemo = localStorage.getItem('tc-demo') === '1'; } catch {}
+    setDemo(isDemo);
+    // every demo visit starts from a clean slate
+    if (isDemo) for (const k of [RUN_KEY, 'tc-voted', 'tc-choice', ME_KEY]) { try { localStorage.removeItem(k); } catch {} }
     const r = readRun();
     setRun(r);
     setChoices(readChoices());
@@ -276,6 +284,7 @@ export default function TempCheck() {
       if (reset) await fetch('/api/mine', { method: 'DELETE' }).catch(() => {});
       const j = await loadMine();
       if (t && /^[A-Za-z0-9_-]{1,40}$/.test(t)) { setFocusId(t); setPhase('landed'); }
+      else if (isDemo) setPhase('intro');
       else if (j?.takes.length) setPhase('mine');
       else if (r) { setFocusId(r.take.id); setPhase('landed'); }
       else setPhase('intro');
@@ -321,11 +330,11 @@ export default function TempCheck() {
   }, [focusId, loadStatus]);
 
   const begin = async () => {
-    if (readPlayed() === localDay()) { setPlayed(localDay()); return; }
+    if (!demo && readPlayed() === localDay()) { setPlayed(localDay()); return; }
     setStarting(true);
     setReveal(null); setVotes({}); setResults([]);
     try {
-      const exclude = [...myIds(), ...votedIds().slice(-40)].slice(-50);
+      const exclude = demo ? myIds() : [...myIds(), ...votedIds().slice(-40)].slice(-50);
       const r = await fetch(`/api/warmup?exclude=${encodeURIComponent(exclude.join(','))}`, { cache: 'no-store' });
       const j = await r.json();
       if (r.ok && j.warmup?.length) setWarmSeq(j.warmup); else setWarmSeq(data?.warmup || null);
@@ -475,7 +484,7 @@ export default function TempCheck() {
     rememberChoice(current.id, choice);
     let res;
     try {
-      const r = await fetch('/api/vote', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ takeId: current.id, vote: choice }) });
+      const r = await fetch('/api/vote', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ takeId: current.id, vote: choice, demo }) });
       res = await r.json();
       if (!r.ok) throw new Error(res.error);
     } catch {
@@ -500,7 +509,7 @@ export default function TempCheck() {
     if (!tk || choices[tk.id]) return;
     rememberChoice(tk.id, choice);
     try {
-      const r = await fetch('/api/vote', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ takeId: tk.id, vote: choice }) });
+      const r = await fetch('/api/vote', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ takeId: tk.id, vote: choice, demo }) });
       const j = await r.json();
       if (r.ok) {
         const patch = { agreeCount: j.agreeCount, disagreeCount: j.disagreeCount, agreePct: j.agreePct };
@@ -546,7 +555,7 @@ export default function TempCheck() {
     const started = performance.now();
     try {
       const pred = null; // no prediction step: everyone wants it hot
-      const r = await fetch('/api/place', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, prediction: pred, topic, tz: new Date().getTimezoneOffset() }) });
+      const r = await fetch('/api/place', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, prediction: pred, topic, tz: new Date().getTimezoneOffset(), demo }) });
       const json = await r.json();
       if (r.status === 429) { await loadMine(); setPhase('mine'); return; }
       if (!r.ok) { setPlaceError(json.message || 'Could not place that take.'); setDropStep('write'); setPhase('drop'); return; }
@@ -596,6 +605,15 @@ export default function TempCheck() {
     if (tk.id !== focusId) setStatus(null);
     setFocusId(tk.id); setShowCard(true); setFresh(false); setPhase('landed');
   };
+  // demo: wipe this browser's run and go back to the start, same as a first visit
+  const restartDemo = () => {
+    for (const k of [RUN_KEY, 'tc-voted', 'tc-choice', ME_KEY, 'tc-seen']) { try { localStorage.removeItem(k); } catch {} }
+    const m = mapRef.current; if (m) { m.setPath(null); m.setLanding(null); m.setFocus(null); }
+    setRun(null); setChoices({}); setVotes({}); setResults([]); setReveal(null); setWarmSeq(null); setIdx(0);
+    setStatus(null); setFocusId(null); setFresh(false); setShowCard(true); setDraft(''); setDropStep('write');
+    try { window.history.replaceState(null, '', window.location.pathname); } catch {}
+    setPhase('intro');
+  };
   const addAnother = () => { setDraft(''); setPlaceError(null); setDropStep('write'); setPhase('drop'); };
   const backToMine = openMine;
   const startFresh = () => {
@@ -644,7 +662,7 @@ export default function TempCheck() {
   const hoverTier = hover ? tierFor(standOut(hover.take)) : null;
 
   return (
-    <main className={`tc phase-${phase}`}>
+    <main className={`tc phase-${phase}${demo ? ' is-demo' : ''}`}>
       <canvas ref={canvasRef} className="map" aria-label="Heat map of anonymous hot takes, grouped by topic. Takes most people share run cool; takes almost nobody shares run hot. Drag to pan, scroll or pinch to zoom." />
 
       <header className="chrome-top">
@@ -652,6 +670,13 @@ export default function TempCheck() {
           <span className="wordmark">TEMP CHECK</span>
           <span className="tagline">How hot are your takes, really?</span>
         </div>
+        {demo && (
+          <div className="demo-tag mono" role="status">
+            <span>DEMO</span>
+            <button onClick={restartDemo}>RESTART</button>
+            <a href="/?demo=0" aria-label="Leave demo mode">EXIT</a>
+          </div>
+        )}
         <ol className="steps">
           {['VOTE', 'ADD YOURS', 'WHERE YOU LAND'].map((s, i) => (
             <li key={s} className={stepNo === i + 1 ? 'active' : stepNo > i + 1 ? 'done' : ''}><span>0{i + 1}</span>{s}</li>

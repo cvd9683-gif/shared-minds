@@ -130,7 +130,12 @@ export async function vote(body) {
     if (!t) return { status: 404, body: { error: 'Unknown take' } };
     base = { id: t.id, agreeCount: 0, disagreeCount: 0 };
   }
-  const v = await store.addVote(takeId, choice, guess);
+  // demo mode (?demo=1): the vote shows in the reveal but is not saved, so rehearsals don't skew counts
+  let v;
+  if (body?.demo === true) {
+    const cur = (await store.getState()).votes?.[takeId] || { agree: 0, disagree: 0, guessSum: 0, guessN: 0 };
+    v = { ...cur, [choice]: (cur[choice] || 0) + 1 };
+  } else v = await store.addVote(takeId, choice, guess);
   const out = withCounts(base, { [takeId]: v });
   return {
     status: 200,
@@ -147,8 +152,9 @@ export function cleanText(text) {
 }
 
 export async function place(body, { persist = true, anon = null, now = Date.now() } = {}) {
-  // one take a day per person (anonymous cookie), turning at the visitor's own midnight
-  if (anon) {
+  // one take a day per person (anonymous cookie), turning at the visitor's own midnight.
+  // Demo mode (?demo=1, for presenting) skips the limit.
+  if (anon && body?.demo !== true) {
     const st = await store.getState();
     const nextAt = nextAllowedAt(st.takes.filter((t) => t.anon === anon), now, body?.tz);
     if (nextAt) return { status: 429, body: { error: 'daily_limit', nextAt, message: 'One temp check a day. Come back tomorrow.' } };

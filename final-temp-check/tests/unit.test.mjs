@@ -414,3 +414,15 @@ test('a new visitor take starts hot and settles with votes', () => {
   const seed = { heatPercentile: 10, agreeCount: 0, disagreeCount: 0, agreePct: null };
   assert.equal(tierFor(standOut(seed)).key, 'room', 'seeds without votes still read from the map');
 });
+
+test('demo mode: votes show in the reveal but are not saved; no daily limit', async () => {
+  const id = (await listTakes()).body.warmup[0].id;
+  const before = (await vote({ takeId: id, vote: 'agree' })).body.agreeCount;
+  const demo = await vote({ takeId: id, vote: 'agree', demo: true });
+  assert.equal(demo.body.agreeCount, before + 1, 'the reveal counts your demo vote');
+  const again = await vote({ takeId: id, vote: 'agree', demo: true });
+  assert.equal(again.body.agreeCount, before + 1, 'but it was never stored');
+  const anon = 'd'.repeat(24), now = Date.now();
+  assert.equal((await place({ text: 'Demo take number one.', demo: true }, { anon, now })).status, 200);
+  assert.equal((await place({ text: 'Demo take number two.', demo: true }, { anon, now })).status, 200);
+});

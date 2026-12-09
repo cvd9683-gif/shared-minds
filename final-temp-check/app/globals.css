@@ -424,3 +424,11 @@ form { display: flex; flex-direction: column; gap: 14px; }
   .loneliest blockquote { font-size: 15px; }
   .panel.result.me .btn.wide { margin-top: 14px; }
 }
+
+/* demo mode tag (?demo=1) */
+.demo-tag { position: absolute; left: 50%; top: 18px; transform: translateX(-50%); display: flex; align-items: center; border: 1px solid #e2502f; font-size: 10px; letter-spacing: .16em; z-index: 5; background: var(--bg); pointer-events: auto; }
+.demo-tag > * { padding: 6px 10px; color: var(--ink); background: none; border: 0; font: inherit; letter-spacing: inherit; text-decoration: none; cursor: pointer; }
+.demo-tag span { color: #e2502f; cursor: default; }
+.demo-tag > * + * { border-left: 1px solid var(--line); }
+.demo-tag button:hover, .demo-tag a:hover { background: rgba(244,244,241,.08); }
+@media (max-width: 760px) { .demo-tag { top: 46px; left: 16px; transform: none; } .is-demo .dock { top: 92px; } }
